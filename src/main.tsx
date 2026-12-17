@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { AlertTriangle, Copy, Download, Pause, Play, RotateCcw, Settings2, ZoomIn, ZoomOut } from 'lucide-react';
 import { ImageInput } from './components/ImageInput';
 import { TextControls } from './components/TextControls';
+import { PaperControls } from './components/PaperControls';
+import { PaperPlacement, PaperPreviewLegend } from './components/PaperPlacement';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { PreflightDialog, type PreflightExportAction } from './components/PreflightDialog';
 import { MachineControls } from './components/MachineControls';
@@ -15,14 +17,15 @@ import type { ToolpathStats } from './core/gcode';
 import type { ConversionMode, MachineProfile, Move, PreviewQuality, Settings } from './core/types';
 import { decodeImageFile, inputFileKind, readImagePixels, readSvgFile } from './image/loadImage';
 import { applyWorkerProgress, initialProgress, isCurrentPreviewRequest, previewProgress, startingProgress, type PipelineProgress, type WorkerTimings } from './workers/progress';
-import { fitViewport, zoomAtCursor, type Viewport } from './visualization/viewport';
+import { containedCanvasPoint, fitViewport, zoomAtCursor, type Viewport } from './visualization/viewport';
 import { activePathEndpoints, grayscaleToRgba, imagePlacementCorners, isCurrentProcessedPreview, processingPreviewKey, type PreviewMode, type ProcessedPreview } from './visualization/preview';
-import { centerTransform, fitTransformToWorkArea, normalizeRotation } from './core/transform';
-import { transformedBounds } from './core/transform';
+import { centreOnBounds, normalizeRotation, transformedBounds } from './core/transform';
+import { boundsHeight, boundsWidth, containsBounds, drawableAtPrecision, fitToDrawable, paperAreas, unionBounds, workBounds, type PaperSetup, type Placement } from './core/paper';
+import { loadPaper, presetPlacement, savePaper, type SetupPreset } from './core/setupPresets';
 import { machinePoint } from './core/geometry';
 import { authorizeExport, buildPreflight } from './core/exportReview';
 import { canonicalJobKey, isCurrentJobRevision, isCurrentRevision, outputJobKey } from './core/jobRevision';
-import { createSettingsUnitConverter } from './core/units';
+import { createSettingsUnitConverter, fromMillimetres, toMillimetres } from './core/units';
 import { gcodeFilename } from './utils/filename';
 import { isWorkerMessage, type WorkerMessage } from './workers/messages';
 import { advancePlaybackMinutes, playbackPosition } from './visualization/playback';
@@ -33,7 +36,9 @@ import { parseSvgText } from './vector/parseSvg';
 import { buildVectorPreviewPath } from './vector/preview';
 import { validateDocumentFile } from './text/import';
 import { defaultTextLayout, type TextLayoutSettings, type TextPageInfo, type TextSource } from './text/types';
-import { fromMillimetres } from './core/units';
+import { reflowTextFrame, textFrame, textOutputScale } from './text/placement';
+import { STROKE_FONT_HEIGHT } from './text/fonts';
+import { drawPaper, drawPathOverflow } from './visualization/paper';
 import './style.css';
 
 const builtInProfileIds = new Set(builtInProfiles.map((profile) => profile.id));
@@ -65,7 +70,23 @@ type JobSummary = { id: number; key: string; warnings: string[] };
 type LoadedGcode = { jobId: number; key: string; code: string; characters: number; lines: number };
 type LoadedImage = { naturalWidth: number; naturalHeight: number };
 type RasterPreview = { width: number; height: number; data: Uint8ClampedArray; grayscale: boolean };
+type PlacementSettings = Placement & Pick<Settings, 'lockAspect'>;
+type PlacementUndo = { settings: Settings; keys: (keyof PlacementSettings)[]; frame?: ReturnType<typeof textFrame> };
 type PreviewTiming = { jobId: number; key: string; endMinutes: Float64Array; totalMinutes: number };
+
+const placementValues = ({ outputWidth, outputHeight, offsetX, offsetY, rotationDeg }: Settings): Placement =>
+  ({ outputWidth, outputHeight, offsetX, offsetY, rotationDeg });
+const placementSettings = (settings: Settings): PlacementSettings =>
+  ({ ...placementValues(settings), lockAspect: settings.lockAspect });
+
+function convertPlacement(placement: Partial<PlacementSettings>, from: Settings['units'], to: Settings['units']) {
+  const next = { ...placement };
+  if (from === to) return next;
+  for (const key of ['outputWidth', 'outputHeight', 'offsetX', 'offsetY'] as const) {
+    if (next[key] !== undefined) next[key] = fromMillimetres(toMillimetres(next[key], from), to);
+  }
+  return next;
+}
 
 function PlacementControls({ settings, aspectRatio, update }: { settings: Settings; aspectRatio: number; update: (values: Partial<Settings>) => void }) {
   const resize = (key: 'outputWidth' | 'outputHeight', value: number) => {
@@ -75,11 +96,17 @@ function PlacementControls({ settings, aspectRatio, update }: { settings: Settin
       : { [key]: value });
   };
   const reset = () => update({ outputHeight: settings.outputWidth / aspectRatio, offsetX: 0, offsetY: 0, rotationDeg: 0 });
-  return <><h3>Image placement</h3><div className="grid placement-grid"><label>Width ({settings.units})<NumberInput min="0.1" step="0.1" value={settings.outputWidth} onValue={(value) => resize('outputWidth', value)} /></label><label>Height ({settings.units})<NumberInput min="0.1" step="0.1" value={settings.outputHeight} onValue={(value) => resize('outputHeight', value)} /></label><label>X Position ({settings.units})<NumberInput step="0.1" value={settings.offsetX} onValue={(value) => update({ offsetX: value })} /></label><label>Y Position ({settings.units})<NumberInput step="0.1" value={settings.offsetY} onValue={(value) => update({ offsetY: value })} /></label><label>Rotation (°)<NumberInput min="-180" max="180" step="1" value={settings.rotationDeg} onValue={(value) => update({ rotationDeg: normalizeRotation(value) })} /></label></div><label className="check"><input type="checkbox" checked={settings.lockAspect} onChange={(event) => update({ lockAspect: event.target.checked })} /> Lock aspect ratio</label><div className="placement-actions"><button type="button" aria-label="Center image placement" onClick={() => update(centerTransform(settings))}>Center</button><button type="button" aria-label="Fit image to work area" onClick={() => update(fitTransformToWorkArea(settings, aspectRatio))}>Fit to work area</button><button type="button" aria-label="Rotate image left 90 degrees" title="Rotate image left 90 degrees" onClick={() => update({ rotationDeg: normalizeRotation(settings.rotationDeg - 90) })}>↶ 90°</button><button type="button" aria-label="Rotate image right 90 degrees" title="Rotate image right 90 degrees" onClick={() => update({ rotationDeg: normalizeRotation(settings.rotationDeg + 90) })}>↷ 90°</button><button type="button" aria-label="Reset image placement" onClick={reset}>Reset placement</button></div></>;
+  return <><h3>Drawing placement</h3><div className="grid placement-grid"><label>Width ({settings.units})<NumberInput min="0.1" step="0.1" value={settings.outputWidth} onValue={(value) => resize('outputWidth', value)} /></label><label>Height ({settings.units})<NumberInput min="0.1" step="0.1" value={settings.outputHeight} onValue={(value) => resize('outputHeight', value)} /></label><label>X Position ({settings.units})<NumberInput step="0.1" value={settings.offsetX} onValue={(value) => update({ offsetX: value })} /></label><label>Y Position ({settings.units})<NumberInput step="0.1" value={settings.offsetY} onValue={(value) => update({ offsetY: value })} /></label><label>Rotation (°)<NumberInput min="-180" max="180" step="1" value={settings.rotationDeg} onValue={(value) => update({ rotationDeg: normalizeRotation(value) })} /></label></div><label className="check"><input type="checkbox" checked={settings.lockAspect} onChange={(event) => update({ lockAspect: event.target.checked })} /> Lock aspect ratio</label><div className="placement-actions"><button type="button" aria-label="Rotate image left 90 degrees" title="Rotate image left 90 degrees" onClick={() => update({ rotationDeg: normalizeRotation(settings.rotationDeg - 90) })}>↶ 90°</button><button type="button" aria-label="Rotate image right 90 degrees" title="Rotate image right 90 degrees" onClick={() => update({ rotationDeg: normalizeRotation(settings.rotationDeg + 90) })}>↷ 90°</button><button type="button" aria-label="Reset image placement" onClick={reset}>Reset placement</button></div></>;
 }
 
 export function App() {
   const [settings, setSettings] = useState<Settings>(loadSettings);
+  const [initialPaper] = useState(loadPaper);
+  const [paper, setPaper] = useState(initialPaper.paper);
+  const [paperNotice, setPaperNotice] = useState(initialPaper.notice);
+  const [placementUndo, setPlacementUndo] = useState<PlacementUndo | null>(null);
+  const artworkPlacement = useRef<{ values: PlacementSettings; units: Settings['units'] } | null>(null);
+  const documentPlacement = useRef<{ values: PlacementSettings; units: Settings['units'] } | null>(null);
   const [profiles, setProfiles] = useState(loadProfiles);
   const [profileId, setProfileId] = useState(() => {
     const stored = readLocalSetting('i2g-profile') || 'cnc';
@@ -129,7 +156,7 @@ export function App() {
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewKey, setReviewKey] = useState<string | null>(null);
   const [reviewAction, setReviewAction] = useState<PreflightExportAction>('download');
-  const [stablePlacement, setStablePlacement] = useState(() => ({ outputWidth: settings.outputWidth, outputHeight: settings.outputHeight, offsetX: settings.offsetX, offsetY: settings.offsetY, rotationDeg: settings.rotationDeg }));
+  const [stablePlacement, setStablePlacement] = useState(() => placementValues(settings));
   const [playing, setPlaying] = useState(false);
   const [playbackMinutes, setPlaybackMinutes] = useState(0);
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
@@ -179,7 +206,16 @@ export function App() {
     setPlaybackMinutes(0);
   }, []);
 
-  useEffect(() => writeLocalSetting('i2g-settings', JSON.stringify(settings)), [settings]);
+  useEffect(() => {
+    const artwork = artworkPlacement.current;
+    const saved = documentMode && artwork
+      ? { ...settings, ...convertPlacement(artwork.values, artwork.units, settings.units) } : settings;
+    writeLocalSetting('i2g-settings', JSON.stringify(saved));
+  }, [settings, documentMode]);
+  const updatePaper = (next: PaperSetup) => {
+    setPaper(next);
+    setPaperNotice(savePaper(next));
+  };
   useEffect(() => writeLocalSetting('i2g-profile', profileId), [profileId]);
   useEffect(() => { nameRef.current = name; }, [name]);
   useEffect(() => () => { workerRef.current?.terminate(); documentRejectRef.current?.(); documentWorkerRef.current?.terminate(); }, []);
@@ -195,15 +231,17 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [settings.outputWidth, settings.outputHeight, settings.offsetX, settings.offsetY, settings.rotationDeg]);
   useEffect(() => {
-    if (!documentMode) return;
+    if (!documentMode || textDraft === textContent) return;
     const timer = window.setTimeout(() => {
       setTextContent(textDraft);
       setTextPage(0);
       setSourceRevision((current) => current + 1);
-      setImage(textDraft ? { naturalWidth: textLayout.pageWidthMm, naturalHeight: textLayout.pageHeightMm } : null);
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [textDraft, documentMode, textLayout.pageWidthMm, textLayout.pageHeightMm]);
+  }, [textDraft, textContent, documentMode]);
+  useEffect(() => {
+    if (documentMode) setImage(textContent ? { naturalWidth: textLayout.pageWidthMm, naturalHeight: textLayout.pageHeightMm } : null);
+  }, [documentMode, textContent, textLayout.pageWidthMm, textLayout.pageHeightMm]);
   const textSource = useMemo<TextSource | null>(() => documentMode && textContent ? { text: textContent, page: textPage, layout: textLayout } : null, [documentMode, textContent, textPage, textLayout]);
 
   // Preview Quality deliberately does not appear in this memo. Its change requests
@@ -226,20 +264,22 @@ export function App() {
     : null, [sourcePixels, vectorDocument, textSource, sourceRevision, workerSettings, profile, mode]);
   const outputKey = useMemo(() => jobKey ? outputJobKey(jobKey, profile) : null, [jobKey, profile]);
   currentJobKeyRef.current = jobKey;
-  currentOutputKeyRef.current = outputKey;
   useEffect(() => { resetPlayback(); }, [jobKey, resetPlayback]);
+  const processedKey = sourcePixels ? processingPreviewKey(sourceRevision, settings) : null;
+  const currentProcessedPreview = isCurrentProcessedPreview(processedPreview, processedKey) ? processedPreview : null;
+  const placementPending = (documentMode && textDraft !== textContent) || settings.outputWidth !== stablePlacement.outputWidth || settings.outputHeight !== stablePlacement.outputHeight || settings.offsetX !== stablePlacement.offsetX || settings.offsetY !== stablePlacement.offsetY || settings.rotationDeg !== stablePlacement.rotationDeg;
+  currentOutputKeyRef.current = placementPending ? null : outputKey;
   useEffect(() => {
-    // A controller/command change can reuse canonical geometry, but any in-flight
-    // or cached serialization belongs to the previous machine-output revision.
+    // Cancel serialization as soon as the reviewed drawing starts changing.
     gcodeRequestRef.current += 1;
+    if (pendingGcodeAction.current) {
+      setPipeline((current) => current.label === 'Generating G-code…' ? { label: 'Ready', value: 1, active: false } : current);
+    }
     pendingGcodeAction.current = null;
     setGcode(null);
     setGcodeState('idle');
     setCopyNotice(null);
-  }, [outputKey]);
-  const processedKey = sourcePixels ? processingPreviewKey(sourceRevision, settings) : null;
-  const currentProcessedPreview = isCurrentProcessedPreview(processedPreview, processedKey) ? processedPreview : null;
-  const placementPending = settings.outputWidth !== stablePlacement.outputWidth || settings.outputHeight !== stablePlacement.outputHeight || settings.offsetX !== stablePlacement.offsetX || settings.offsetY !== stablePlacement.offsetY || settings.rotationDeg !== stablePlacement.rotationDeg;
+  }, [outputKey, placementPending]);
   const currentJobResult = isCurrentJobRevision(jobResult, jobRef.current, jobKey) ? jobResult : null;
   const currentStats = currentJobResult ? stats : null;
   const currentTimings = currentJobResult ? timings : null;
@@ -253,6 +293,22 @@ export function App() {
   const imagePreviewBounds = useMemo(() => image && validWorkArea && Number.isFinite(settings.outputWidth) && Number.isFinite(settings.outputHeight) && settings.outputWidth > 0 && settings.outputHeight > 0
     ? transformedBounds(settings)
     : null, [image, validWorkArea, settings]);
+  const { workWidth, workHeight, units } = settings;
+  const machineArea = useMemo(() => workBounds({ workWidth, workHeight }), [workWidth, workHeight]);
+  const areas = useMemo(() => paperAreas(paper, { units, workWidth, workHeight }), [paper, units, workWidth, workHeight]);
+  const workingBounds = !placementPending ? currentStats?.workingBounds ?? null : null;
+  const travelBounds = !placementPending ? currentStats?.travelBounds ?? null : null;
+  const fit = fitToDrawable(settings, workingBounds, areas.drawable);
+  const hasWorkingGeometry = Boolean(workingBounds && currentStats?.work && currentStats.working && (
+    boundsWidth(workingBounds) > 0 || boundsHeight(workingBounds) > 0
+  ));
+  const textScale = documentMode ? textOutputScale(settings, textLayout) : 1;
+  const placementTarget = areas.drawable ? drawableAtPrecision(areas.drawable, settings.precision) : null;
+  const reflowTarget = documentMode ? placementTarget : null;
+  const reflow = reflowTarget && reflowTextFrame(settings, textLayout, reflowTarget);
+  const reflowIssue = reflow && (reflow.frame.pageWidthMm > 2_000 || reflow.frame.pageHeightMm > 2_000
+    ? 'The drawable area exceeds the supported text layout dimensions at this scale.'
+    : reflow.frame.pageHeightMm < textLayout.fontSizeMm * STROKE_FONT_HEIGHT ? 'The drawable height is too short for the current text size.' : null);
   const preflight = useMemo(() => buildPreflight({
     settings,
     stats: currentStats,
@@ -440,7 +496,7 @@ export function App() {
 
   useEffect(() => {
     const element = canvas.current;
-    if (!element || !image) return;
+    if (!element) return;
     const context = element.getContext('2d');
     if (!context) return;
     const width = element.width;
@@ -458,10 +514,11 @@ export function App() {
       context.setTransform(1, 0, 0, 1, 0, 0);
       context.fillStyle = '#101318'; context.fillRect(0, 0, width, height);
       context.fillStyle = '#151d25'; context.fillRect(originX, originY, settings.workWidth * scale, settings.workHeight * scale);
+      drawPaper(context, areas, screen, scale);
     };
     const foreground = () => {
       context.setTransform(1, 0, 0, 1, 0, 0);
-      context.strokeStyle = '#4d5968'; context.lineWidth = 1; context.strokeRect(originX, originY, settings.workWidth * scale, settings.workHeight * scale);
+      context.strokeStyle = '#768492'; context.lineWidth = 1.5; context.strokeRect(originX, originY, settings.workWidth * scale, settings.workHeight * scale);
       context.fillStyle = '#8795a8'; context.font = '11px monospace'; context.fillText('WORK AREA', originX + 6, originY + 14);
       const markerX = originX;
       const markerY = originY + settings.workHeight * scale;
@@ -469,7 +526,7 @@ export function App() {
         context.fillStyle = '#ffbd59'; context.beginPath(); context.arc(markerX, markerY, 3, 0, Math.PI * 2); context.fill();
         context.fillStyle = '#c8a263'; context.fillText('0,0', markerX + 6, markerY - 6);
       }
-      if (editPlacement) {
+      if (editPlacement && image && !documentMode) {
         const corners = [{ x: 0, y: 0 }, { x: settings.outputWidth, y: 0 }, { x: settings.outputWidth, y: settings.outputHeight }, { x: 0, y: settings.outputHeight }].map((point) => machinePoint(point, settings));
         context.strokeStyle = '#ffbd59'; context.lineWidth = 1.2; context.setLineDash([5, 4]); context.beginPath();
         corners.forEach((point, index) => { const mapped = screen(point); if (index) context.lineTo(mapped.x, mapped.y); else context.moveTo(mapped.x, mapped.y); });
@@ -555,15 +612,29 @@ export function App() {
       draw(endpoints.start, '#39d98a', 'START', false);
       draw(endpoints.end, '#ffbd59', 'END', true);
     };
+    const paperOverflow = areas.inner && workingBounds && !containsBounds(areas.inner, workingBounds, 1e-9) ? areas.inner : null;
+    const machineOverflow = {
+      working: Boolean(workingBounds && !containsBounds(machineArea, workingBounds)),
+      travel: Boolean(showTravel && travelBounds && !containsBounds(machineArea, travelBounds)),
+    };
+    const visible = {
+      minX: -originX / scale, maxX: (width - originX) / scale,
+      minY: settings.workHeight - (height - originY) / scale, maxY: settings.workHeight + originY / scale,
+    };
     const stroke = (work: Path2D, travel: Path2D) => {
       context.save(); context.translate(originX, originY); context.scale(scale, scale);
       if (showTravel) {
-        context.globalAlpha = .28; context.strokeStyle = '#586273'; context.lineWidth = .7 / scale; context.stroke(travel);
+        context.globalAlpha = .58; context.strokeStyle = '#9baab9'; context.lineWidth = .9 / scale;
+        context.setLineDash([3 / scale, 3 / scale]); context.stroke(travel); context.setLineDash([]);
       }
       context.globalAlpha = .9; context.strokeStyle = '#39d98a'; context.lineWidth = 1.2 / scale; context.stroke(work);
+      if (paperOverflow || machineOverflow.working || machineOverflow.travel) {
+        drawPathOverflow(context, work, travel, machineOverflow, machineArea, paperOverflow, visible, scale);
+      }
       context.restore(); context.globalAlpha = 1;
     };
     clear();
+    if (!image) { foreground(); return; }
     const raster: RasterPreview | null = previewMode === 'original' && sourcePixels
       ? { width: sourcePixels.width, height: sourcePixels.height, data: sourcePixels.data, grayscale: false }
       : previewMode === 'processed' && currentProcessedPreview
@@ -621,7 +692,7 @@ export function App() {
     if (moves.length) frame = requestAnimationFrame(draw);
     else { drawMessage(currentPreviewMoves ? 'No movements to preview.' : 'Toolpath preview is preparing…'); foreground(); finish(); }
     return () => { cancelled = true; cancelAnimationFrame(frame); };
-  }, [image, sourcePixels, vectorDocument, currentProcessedPreview, currentPreviewMoves, previewMode, showTravel, showEndpoints, settings, editPlacement, zoom, pan, validWorkArea]);
+  }, [image, sourcePixels, vectorDocument, currentProcessedPreview, currentPreviewMoves, previewMode, showTravel, showEndpoints, settings, editPlacement, zoom, pan, validWorkArea, machineArea, areas, documentMode, workingBounds, travelBounds]);
 
   useEffect(() => {
     const element = playbackCanvas.current;
@@ -691,6 +762,7 @@ export function App() {
       jobRef.current += 1;
       workerRef.current?.terminate(); workerRef.current = null;
       setImage(null); setSourcePixels(null); setVectorDocument(null); setProcessedPreview(null); setJobResult(null); setPreviewMoves(null); setPreviewTiming(null); setGcode(null); setGcodeState('idle'); setStats(null); setTimings(null);
+      setPlacementUndo(null);
       setName(''); setPlaying(false); playbackMinuteRef.current = 0; setPlaybackMinutes(0); setCopyNotice(null);
     };
     try {
@@ -772,33 +844,35 @@ export function App() {
     uploadRequestRef.current += 1; jobRef.current += 1; workerRef.current?.terminate(); documentRejectRef.current?.(); documentRejectRef.current = null; documentWorkerRef.current?.terminate();
     setImage(null); setSourcePixels(null); setVectorDocument(null); setProcessedPreview(null); setJobResult(null); setPreviewMoves(null); setPreviewTiming(null); setGcode(null); setGcodeState('idle'); setStats(null); setTimings(null); setWorkerError(null); setTextPageInfo(null);
     setPipeline({ label: workflow === 'document' ? 'Waiting for text or document…' : 'Waiting for image or SVG…', value: 0, active: false });
+    setPlacementUndo(null);
     if (workflow === 'document') {
-      setMode('text'); setPreviewMode('toolpath'); setName(textContent ? 'typed-text.txt' : '');
-      setSettings((current) => ({ ...current, outputWidth: fromMillimetres(textLayout.pageWidthMm, current.units), outputHeight: fromMillimetres(textLayout.pageHeightMm, current.units), lockAspect: false }));
-      if (textContent) setImage({ naturalWidth: textLayout.pageWidthMm, naturalHeight: textLayout.pageHeightMm });
-    } else { setMode(lastRasterModeRef.current); setName(''); }
+      artworkPlacement.current = { values: placementSettings(settings), units: settings.units };
+      const previous = documentPlacement.current;
+      setMode('text'); setTextPage(0); setPreviewMode('toolpath'); setName(textContent ? 'typed-text.txt' : '');
+      setSettings((current) => ({
+        ...current,
+        ...(previous ? convertPlacement(previous.values, previous.units, current.units) : {
+          outputWidth: fromMillimetres(textLayout.pageWidthMm, current.units),
+          outputHeight: fromMillimetres(textLayout.pageHeightMm, current.units), lockAspect: false,
+        }),
+      }));
+    } else {
+      documentPlacement.current = { values: placementSettings(settings), units: settings.units };
+      const previous = artworkPlacement.current;
+      if (previous) setSettings((current) => ({ ...current, ...convertPlacement(previous.values, previous.units, current.units) }));
+      setMode(lastRasterModeRef.current); setName('');
+    }
     setSourceRevision((current) => current + 1);
   };
   const updateTextLayout = (change: Partial<TextLayoutSettings>) => {
-    setTextLayout((current) => {
-      const next = { ...current, ...change };
-      setSettings((settingsValue) => ({ ...settingsValue, outputWidth: fromMillimetres(next.pageWidthMm, settingsValue.units), outputHeight: fromMillimetres(next.pageHeightMm, settingsValue.units), lockAspect: false }));
-      setImage(textContent || textDraft ? { naturalWidth: next.pageWidthMm, naturalHeight: next.pageHeightMm } : null);
-      return next;
-    });
+    setTextLayout((current) => ({ ...current, ...change }));
     setTextPage(0); setSourceRevision((current) => current + 1);
   };
   const selectTextPage = (page: number) => { if (page < 0) return; setTextPage(page); setSourceRevision((current) => current + 1); setGcode(null); };
   const changeUnits = (units: Settings['units']) => {
     const converted = convertUnitsRef.current(settings, units);
     setSettings(converted);
-    setStablePlacement({
-      outputWidth: converted.outputWidth,
-      outputHeight: converted.outputHeight,
-      offsetX: converted.offsetX,
-      offsetY: converted.offsetY,
-      rotationDeg: converted.rotationDeg,
-    });
+    setStablePlacement(placementValues(converted));
   };
   const set = (key: keyof Settings, value: unknown) => setSettings((current) => {
     if (typeof current[key] === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) return current;
@@ -812,6 +886,28 @@ export function App() {
   const updateTransform = (values: Partial<Settings>) => {
     if (Object.values(values).some((value) => typeof value === 'number' && !Number.isFinite(value))) return;
     setSettings((current) => ({ ...current, ...values }));
+  };
+  const applyPaperPlacement = (values: Partial<PlacementSettings>, frame?: ReturnType<typeof textFrame>) => {
+    setPlacementUndo({ settings, keys: Object.keys(values) as (keyof PlacementSettings)[], ...(frame ? { frame: textFrame(textLayout) } : {}) });
+    if (frame) updateTextLayout(frame);
+    updateTransform(values);
+    setStablePlacement(placementValues({ ...settings, ...values }));
+    setPreviewMode('toolpath');
+  };
+  const undoPaperPlacement = () => {
+    if (!placementUndo) return;
+    const { settings: previous, keys, frame } = placementUndo;
+    const values = Object.fromEntries(keys.map((key) => [key, previous[key]])) as Partial<PlacementSettings>;
+    const restored = convertPlacement(values, previous.units, settings.units);
+    updateTransform(restored);
+    setStablePlacement(placementValues({ ...settings, ...restored }));
+    if (frame) updateTextLayout(frame);
+    setPlacementUndo(null);
+  };
+  const applySetupPreset = (preset: SetupPreset, includePlacement: boolean) => {
+    updatePaper(preset.paper);
+    setProfileId(preset.profileId);
+    if (includePlacement) applyPaperPlacement(presetPlacement(preset, settings.units));
   };
   const saveCustomProfiles = (next: MachineProfile[]) => {
     writeLocalSetting('i2g-profiles', JSON.stringify(next.filter((item) => !builtInProfileIds.has(item.id))));
@@ -852,14 +948,17 @@ export function App() {
     const element = canvas.current;
     return element ? { element, width: element.width, height: element.height } : null;
   };
+  const canvasPoint = (clientX: number, clientY: number) => {
+    const target = viewportCanvas();
+    return target ? containedCanvasPoint({ x: clientX, y: clientY }, target.element.getBoundingClientRect(), target) : null;
+  };
   const zoomPreview = (factor: number, clientX?: number, clientY?: number) => {
     if (!validWorkArea) return;
     const target = viewportCanvas();
     if (!target) return;
-    const rect = target.element.getBoundingClientRect();
     const cursor = clientX === undefined || clientY === undefined
-      ? { x: target.width / 2, y: target.height / 2 }
-      : { x: (clientX - rect.left) * target.width / rect.width, y: (clientY - rect.top) * target.height / rect.height };
+      ? { x: target.width / 2, y: target.height / 2 } : canvasPoint(clientX, clientY);
+    if (!cursor) return;
     const current = pendingViewportRef.current ?? { zoom, pan };
     queueViewport(zoomAtCursor(current, cursor, factor, target, { width: settings.workWidth, height: settings.workHeight }));
   };
@@ -867,11 +966,13 @@ export function App() {
     if (!validWorkArea) return;
     const target = viewportCanvas();
     if (!target) return;
-    const bounds = previewMode === 'toolpath' ? currentStats?.bounds ?? null : imagePreviewBounds;
+    const original = previewMode === 'toolpath' && currentStats?.bounds ? null : imagePreviewBounds;
+    const drawing = unionBounds(currentStats?.bounds ?? null, original);
+    const bounds = unionBounds(unionBounds(machineArea, areas.sheet), drawing);
     const next = fitViewport(bounds, target, { width: settings.workWidth, height: settings.workHeight });
     pendingViewportRef.current = null;
     setZoom(next.zoom); setPan(next.pan);
-  }, [previewMode, currentStats?.bounds, imagePreviewBounds, settings.workWidth, settings.workHeight, validWorkArea]);
+  }, [previewMode, currentStats?.bounds, imagePreviewBounds, machineArea, areas.sheet, settings.workWidth, settings.workHeight, validWorkArea]);
   const handlePreviewWheel = (event: React.WheelEvent<HTMLCanvasElement>) => {
     event.preventDefault();
     const delta = Math.max(-100, Math.min(100, event.deltaY));
@@ -881,9 +982,9 @@ export function App() {
     if (!validWorkArea) return null;
     const target = viewportCanvas();
     if (!target) return null;
-    const rect = target.element.getBoundingClientRect();
-    const x = (event.clientX - rect.left) * target.width / rect.width;
-    const y = (event.clientY - rect.top) * target.height / rect.height;
+    const point = canvasPoint(event.clientX, event.clientY);
+    if (!point) return null;
+    const { x, y } = point;
     const scale = Math.min((target.width - 40) / settings.workWidth, (target.height - 40) / settings.workHeight) * zoom;
     const originX = (target.width - settings.workWidth * scale) / 2 + pan.x;
     const originY = (target.height - settings.workHeight * scale) / 2 + pan.y;
@@ -891,7 +992,7 @@ export function App() {
   };
   const startPreviewPointer = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const point = pointerMachinePoint(event);
-    if (editPlacement && point) {
+    if (editPlacement && !documentMode && point) {
       const bounds = transformedBounds(settings);
       const corners = [{ x: 0, y: 0 }, { x: settings.outputWidth, y: 0 }, { x: settings.outputWidth, y: settings.outputHeight }, { x: 0, y: settings.outputHeight }].map((corner) => machinePoint(corner, settings));
       const handle = corners.some((corner) => Math.hypot(corner.x - point.x, corner.y - point.y) <= 8 / point.scale);
@@ -902,7 +1003,10 @@ export function App() {
         return;
       }
     }
-    event.currentTarget.setPointerCapture(event.pointerId); event.currentTarget.classList.add('is-panning'); drag.current = { x: event.clientX, y: event.clientY, panX: pan.x, panY: pan.y };
+    const start = canvasPoint(event.clientX, event.clientY);
+    if (!start) return;
+    event.currentTarget.setPointerCapture(event.pointerId); event.currentTarget.classList.add('is-panning');
+    drag.current = { ...start, panX: pan.x, panY: pan.y };
   };
   const movePreviewPointer = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (placementDrag.current) {
@@ -917,13 +1021,19 @@ export function App() {
       }
       return;
     }
-    if (drag.current) queuePan({ x: drag.current.panX + event.clientX - drag.current.x, y: drag.current.panY + event.clientY - drag.current.y });
+    if (drag.current) {
+      const point = canvasPoint(event.clientX, event.clientY);
+      if (point) queuePan({ x: drag.current.panX + point.x - drag.current.x, y: drag.current.panY + point.y - drag.current.y });
+    }
   };
   const endPreviewPointer = (event: React.PointerEvent<HTMLCanvasElement>) => {
     drag.current = null; placementDrag.current = null; event.currentTarget.classList.remove('is-panning', 'is-placing');
   };
   useEffect(() => {
-    if (previewMode !== 'toolpath' || !currentJobResult || !currentStats?.bounds || fittedJobRef.current === currentJobResult.id) return;
+    if (!image) fitPreview();
+  }, [image, fitPreview]);
+  useEffect(() => {
+    if (!currentJobResult || !currentStats?.bounds || fittedJobRef.current === currentJobResult.id) return;
     fittedJobRef.current = currentJobResult.id;
     fitPreview();
   }, [previewMode, currentJobResult, currentStats?.bounds, fitPreview]);
@@ -991,9 +1101,35 @@ export function App() {
           <button className="minor" type="button" onClick={duplicateProfile}>Duplicate profile</button>
           <small className="field-help">Output profiles select controller commands. Work area, speeds, and Z limits remain job settings. Duplicate a built-in profile to save command edits.</small>
         </div>
-        {documentMode && <TextControls text={textDraft} layout={textLayout} page={textPage} pageCount={textPageInfo?.pageCount ?? 1} sourcePages={documentSourcePages} importWarnings={documentWarnings} onText={(value) => { resetPlayback(); setTextDraft(value); if (!value) { setTextContent(''); setImage(null); } setDocumentSourcePages(1); setDocumentWarnings([]); if (!name) { setName('typed-text.txt'); nameRef.current = 'typed-text.txt'; } }} onLayout={updateTextLayout} onPage={selectTextPage} />}
-        {documentMode && <details className="settings-disclosure page-position"><summary>Page position</summary><div className="grid"><label>X position ({settings.units})<NumberInput step="0.1" value={settings.offsetX} onValue={(value) => updateTransform({ offsetX: value })} /></label><label>Y position ({settings.units})<NumberInput step="0.1" value={settings.offsetY} onValue={(value) => updateTransform({ offsetY: value })} /></label></div></details>}
+        <PaperControls paper={paper} areas={areas} settings={settings} profiles={profiles} profileId={profileId}
+          storageNotice={paperNotice} onPaper={updatePaper} onApply={applySetupPreset} />
+        {documentMode && <TextControls text={textDraft} layout={textLayout} units={settings.units} scale={textScale} page={textPage}
+          pageCount={textPageInfo?.pageCount ?? 1} sourcePages={documentSourcePages} importWarnings={documentWarnings}
+          onText={(value) => {
+            resetPlayback(); setTextDraft(value);
+            if (!value) { setTextContent(''); setImage(null); }
+            setDocumentSourcePages(1); setDocumentWarnings([]);
+            if (!name) { setName('typed-text.txt'); nameRef.current = 'typed-text.txt'; }
+          }} onLayout={updateTextLayout} onPage={selectTextPage} />}
+        {image && documentMode && <details className="settings-disclosure page-position">
+          <summary>Drawing position</summary>
+          <div className="grid">
+            <label>X position ({settings.units})<NumberInput step="any" value={settings.offsetX} onValue={(value) => updateTransform({ offsetX: value })} /></label>
+            <label>Y position ({settings.units})<NumberInput step="any" value={settings.offsetY} onValue={(value) => updateTransform({ offsetY: value })} /></label>
+            <label>Rotation (°)<NumberInput step="any" value={settings.rotationDeg} onValue={(value) => updateTransform({ rotationDeg: normalizeRotation(value) })} /></label>
+          </div>
+        </details>}
         {image && !documentMode && <PlacementControls settings={settings} aspectRatio={image.naturalWidth / image.naturalHeight} update={updateTransform} />}
+        {(image || textDraft) && <PaperPlacement key={documentMode ? 'text' : 'artwork'} units={settings.units} loaded={Boolean(image)} ready={hasWorkingGeometry}
+          canCentre={Boolean(areas.sheet)} canUndo={Boolean(placementUndo)} fit={fit}
+          textSize={documentMode ? fromMillimetres(textLayout.fontSizeMm * textScale, settings.units) : undefined}
+          reflow={reflowTarget ? { width: boundsWidth(reflowTarget), height: boundsHeight(reflowTarget), canApply: Boolean(textDraft) && !placementPending && !reflowIssue } : undefined}
+          onFit={() => { if (fit && hasWorkingGeometry) applyPaperPlacement(fit.placement); }}
+          onCentre={() => { if (workingBounds && areas.sheet && hasWorkingGeometry) applyPaperPlacement(centreOnBounds(settings, workingBounds, areas.sheet)); }}
+          onReflow={() => { if (reflow && !reflowIssue) applyPaperPlacement(reflow.placement, reflow.frame); }}
+          onUndo={undoPaperPlacement} />}
+        {areas.drawable && !placementTarget && <p className="inline-warning">No drawable rectangle is available at the current G-code precision.</p>}
+        {reflowIssue && <p className="inline-warning">{reflowIssue}</p>}
         <MachineControls settings={settings} profile={profile} rasterSource={Boolean(sourcePixels)} onSetting={set} onUnits={changeUnits} onProfile={updateProfile} />
         <section className="quality-controls" aria-labelledby="quality-controls-title"><h3 id="quality-controls-title">{documentMode ? 'Preview' : 'Toolpath quality'}</h3>
           {!documentMode && <label className="detail-control" htmlFor="toolpath-detail"><span>Toolpath Detail <b>{detailLabel(settings.toolpathDetail)}</b></span><output>{detailText(settings.toolpathDetail)}</output><input id="toolpath-detail" aria-describedby="toolpath-detail-help" type="range" min="0.025" max="1" step="0.025" value={settings.toolpathDetail} onChange={(event) => set('toolpathDetail', Number(event.target.value))} /><input aria-label="Toolpath detail in millimetres" type="number" min="0.025" max="2" step="0.025" value={settings.toolpathDetail} onChange={(event) => set('toolpathDetail', Number(event.target.value))} /><small id="toolpath-detail-help">{vectorDocument ? 'Maximum physical curve deviation in millimetres. SVG geometry stays vector-native until this worker-side flattening step.' : 'Controls physical detail. Very fine values can greatly increase processing time and G-code size; machine resolution may be lower.'}</small></label>}
@@ -1003,7 +1139,7 @@ export function App() {
       </aside>
       <section className="workspace">
         <div className="workspace-head">
-          <div className="file-meta">{image ? <><b>{name || 'Typed text'}</b> · {documentMode ? <><span className="vector-badge">TEXT PATHS</span> · page {textPage + 1} of {textPageInfo?.pageCount ?? 1} · {textLayout.pageWidthMm} × {textLayout.pageHeightMm} mm</> : <>{vectorDocument && <><span className="vector-badge">VECTOR</span> · </>}{image.naturalWidth} × {image.naturalHeight}{vectorDocument ? ' SVG units' : ' px'} · {(image.naturalWidth / image.naturalHeight).toFixed(2)}:1</>}</> : documentMode ? 'Type text or import a DOCX / text PDF' : 'No source loaded — import a file or drop it below'}</div>
+          <div className="file-meta">{image ? <><b>{name || 'Typed text'}</b> · {documentMode ? <><span className="vector-badge">TEXT PATHS</span> · page {textPage + 1} of {textPageInfo?.pageCount ?? 1}</> : <>{vectorDocument && <><span className="vector-badge">VECTOR</span> · </>}{image.naturalWidth} × {image.naturalHeight}{vectorDocument ? ' SVG units' : ' px'} · {(image.naturalWidth / image.naturalHeight).toFixed(2)}:1</>}</> : documentMode ? 'Type text or import a DOCX / text PDF' : 'No source loaded — import a file or drop it below'}</div>
           <div className="preview-tools">
             <div className="preview-modes" role="group" aria-label="Preview mode">
               {((documentMode ? ['toolpath'] : vectorDocument ? ['original', 'toolpath'] : ['original', 'processed', 'toolpath']) as PreviewMode[]).map((candidate) => <button key={candidate} type="button" disabled={!image} className={previewMode === candidate ? 'selected' : ''} aria-pressed={previewMode === candidate} onClick={() => setPreviewMode(candidate)}>{candidate[0].toUpperCase()}{candidate.slice(1)}</button>)}
@@ -1013,17 +1149,19 @@ export function App() {
               <button type="button" title="Zoom out" aria-label="Zoom out" disabled={!image} onClick={() => zoomPreview(1 / 1.2)}><ZoomOut size={16} /></button>
               <output className="zoom-readout" aria-live="polite">{Math.round(zoom * 100)}%</output>
               <button type="button" title="Zoom in" aria-label="Zoom in" disabled={!image} onClick={() => zoomPreview(1.2)}><ZoomIn size={16} /></button>
-              <button type="button" title="Fit current preview" aria-label="Fit current preview" disabled={!image} onClick={fitPreview}><RotateCcw size={16} /></button>
+              <button type="button" title="Fit current preview" aria-label="Fit current preview" disabled={!validWorkArea} onClick={fitPreview}><RotateCcw size={16} /></button>
             </div>
           </div>
         </div>
         <div className="job-progress" title={timingTitle || undefined} role="status" aria-live="polite"><div className="progress-copy"><span>{pipeline.label}</span><b>{Math.round(pipeline.value * 100)}%</b></div><div className="progress-track"><progress aria-label="Toolpath processing progress" max="1" value={pipeline.value} /></div>{currentTimings && <small>{currentTimings.movementCount.toLocaleString()} moves · {Math.round(currentTimings.packedMovementBytes / 1024).toLocaleString()} KiB packed · worker {(currentTimings.totalMs / 1000).toFixed(2)} s{currentTimings.previewMs === null ? '' : ` · preview ${(currentTimings.previewMs / 1000).toFixed(2)} s`}</small>}</div>
-        <div className="canvas-wrap"><ImageInput variant="dropzone" sourceType={documentMode ? 'document' : 'artwork'} browseOnClick={!image} onFile={upload}>{image ? <div className="toolpath-canvases" onClick={(event) => event.stopPropagation()}>
-          <canvas ref={canvas} width="1100" height="700" role="img" aria-label={editPlacement ? 'Image placement preview. Numeric placement controls are available in Job setup.' : `${previewMode[0].toUpperCase()}${previewMode.slice(1)} preview. Viewport buttons provide keyboard-accessible zoom and fit controls.`} onWheel={handlePreviewWheel} onDoubleClick={fitPreview} onPointerDown={startPreviewPointer} onPointerMove={movePreviewPointer} onPointerUp={endPreviewPointer} onPointerCancel={endPreviewPointer} />
+        <div className="canvas-wrap"><ImageInput variant="dropzone" sourceType={documentMode ? 'document' : 'artwork'} browseOnClick={!image} onFile={upload}><div className="toolpath-canvases" onClick={image ? (event) => event.stopPropagation() : undefined}>
+          <canvas ref={canvas} width="1100" height="700" role="img" aria-label={!image ? 'Paper and machine work area' : editPlacement && !documentMode ? 'Drawing placement preview. Numeric placement controls are available in Job setup.' : `${previewMode[0].toUpperCase()}${previewMode.slice(1)} preview. Viewport buttons provide keyboard-accessible zoom and fit controls.`} aria-describedby="paper-preview-key" onWheel={image ? handlePreviewWheel : undefined} onDoubleClick={image ? fitPreview : undefined} onPointerDown={image ? startPreviewPointer : undefined} onPointerMove={movePreviewPointer} onPointerUp={endPreviewPointer} onPointerCancel={endPreviewPointer} />
           <canvas ref={playbackCanvas} className="playback-canvas" width="1100" height="700" aria-hidden="true" />
-          <div className="preview-status"><span>{previewMode}</span><span>{Math.round(zoom * 100)}%</span><span>{settings.outputWidth.toFixed(1)} × {settings.outputHeight.toFixed(1)} {settings.units}</span>{previewMode === 'toolpath' && currentTimings?.previewSegments ? <span>{currentTimings.previewSegments.toLocaleString()} segments</span> : null}</div>
-          <div className="preview-hint">{editPlacement ? 'Drag to move · Drag corners to resize · Scroll to zoom' : previewMode === 'toolpath' ? 'Scroll to zoom · Drag to pan · Double-click to fit' : 'Preview only · Scroll to zoom · Drag to pan · Double-click to fit'}</div>
-        </div> : <div className="preview-empty"><b>Toolpath preview</b><span>{documentMode ? 'Type text in the sidebar or import a DOCX / text PDF.' : 'Upload an image or SVG to generate a preview.'}</span></div>}</ImageInput></div>
+          {image && <><div className="preview-status"><span>{previewMode}</span><span>{Math.round(zoom * 100)}%</span><span>{settings.outputWidth.toFixed(1)} × {settings.outputHeight.toFixed(1)} {settings.units}</span>{previewMode === 'toolpath' && currentTimings?.previewSegments ? <span>{currentTimings.previewSegments.toLocaleString()} segments</span> : null}</div>
+          <div className="preview-hint">{editPlacement && !documentMode ? 'Drag to move · Drag corners to resize · Scroll to zoom' : previewMode === 'toolpath' ? 'Scroll to zoom · Drag to pan · Double-click to fit' : 'Preview only · Scroll to zoom · Drag to pan · Double-click to fit'}</div>
+        </>}{!image && <div className="preview-empty"><b>Toolpath preview</b><span>{documentMode ? 'Type text in the sidebar or import a DOCX / text PDF.' : 'Upload an image or SVG to generate a preview.'}</span></div>}</div></ImageInput></div>
+        <PaperPreviewLegend work={machineArea} sheet={areas.sheet} inner={areas.inner} drawable={areas.drawable}
+          working={workingBounds} travel={travelBounds} toolpath={previewMode === 'toolpath' && Boolean(image)} />
         <div className="playback">{previewMode === 'toolpath' && <div className="preview-overlays" role="group" aria-label="Toolpath overlays"><button type="button" className={showTravel ? 'selected' : ''} aria-pressed={showTravel} title="Show or hide tool-inactive travel moves" onClick={() => setShowTravel((value) => !value)}>Travel</button><button type="button" className={showEndpoints ? 'selected' : ''} aria-pressed={showEndpoints} title="Show or hide active-path start and end markers" onClick={() => setShowEndpoints((value) => !value)}>Start / end</button></div>}<div className="playback-controls"><button aria-label={playing ? 'Pause toolpath playback' : 'Play toolpath playback'} disabled={!currentPreviewTiming || previewMode !== 'toolpath'} onClick={() => setPlaying((value) => { if (!value && playbackMinuteRef.current >= playbackTotalMinutes) { playbackMinuteRef.current = 0; setPlaybackMinutes(0); playbackDrawRef.current(0); } return !value; })}>{playing ? <Pause /> : <Play />}</button><input aria-label="Toolpath playback" disabled={!currentPreviewTiming || previewMode !== 'toolpath'} type="range" min="0" max="1" step=".001" value={playbackProgress} onChange={(event) => { const next = Number(event.target.value) * playbackTotalMinutes; setPlaying(false); playbackMinuteRef.current = next; setPlaybackMinutes(next); playbackDrawRef.current(next); }} /><button aria-label="Restart toolpath playback" disabled={!currentPreviewTiming || previewMode !== 'toolpath'} onClick={() => { setPlaying(false); playbackMinuteRef.current = 0; setPlaybackMinutes(0); playbackDrawRef.current(0); }}><RotateCcw /></button><label className="playback-speed">Speed<select aria-label="Playback speed" disabled={!currentPreviewTiming || previewMode !== 'toolpath'} value={playbackSpeed} onChange={(event) => setPlaybackSpeed(Number(event.target.value))}>{[0.25, 0.5, 1, 2, 5, 10].map((speed) => <option key={speed} value={speed}>{speed}×</option>)}</select></label><span className="playback-time">{formatPlaybackClock(currentPreviewTiming ? playbackMinutes : 0)} / {formatPlaybackClock(playbackTotalMinutes)}</span></div></div>
       </section>
       <aside className="code" aria-label="G-code inspector"><div className="code-head"><h2>G-code inspector</h2><button disabled={!image || placementPending || gcodeState === 'generating'} title={preflight.status === 'blocked' ? 'Open preflight to review blocking export issues' : 'Review preflight before copying'} onClick={() => openPreflight('copy')}><Copy size={15} /> {gcodeState === 'generating' ? 'Generating…' : 'Copy'}</button></div>{currentGcode ? <><input aria-label="Search G-code" aria-describedby="gcode-search-status" placeholder="Search G-code" value={search} onChange={(event) => setSearch(event.target.value)} /><p className="code-limit" id="gcode-search-status" role="status" aria-live="polite">{gcodeLines?.summary}</p><pre aria-label="G-code search results">{gcodeLines?.lines.map((line, index) => <div key={index} className={search && line.toLowerCase().includes(search.toLowerCase()) ? 'match' : ''}><i>{String((gcodeLines?.start ?? 1) + index).padStart(4, '0')}</i>{line}</div>)}</pre></> : <div className="gcode-empty"><p>{placementPending ? 'Updating placement…' : currentJobResult ? `G-code for ${documentMode ? `page ${textPage + 1}` : 'this job'} is ready to generate on demand.` : image ? 'Toolpath is still processing or requires correction.' : documentMode ? 'Type text or import a document to prepare G-code.' : 'Import an image to prepare G-code.'}</p><button disabled={!currentJobResult || placementPending || gcodeState === 'generating'} onClick={() => requestGcode('inspect')}>{gcodeState === 'generating' ? 'Generating G-code…' : 'Open G-code inspector'}</button></div>}</aside>

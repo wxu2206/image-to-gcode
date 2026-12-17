@@ -1,10 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { generate, statistics } from './core/gcode';
+import { buildMovements, generate, statistics } from './core/gcode';
 import { defaults, profiles } from './core/machine';
-import type { Toolpath } from './core/types';
+import type { MachineProfile, Settings, Toolpath } from './core/types';
 import { decodeImageFile, readImagePixels, readSvgFile } from './image/loadImage';
 import { App } from './main';
+import { layoutText } from './text/layout';
+import { PAGE_BREAK, type TextSource } from './text/types';
 
 vi.mock('react-dom/client', () => ({ createRoot: () => ({ render: vi.fn() }) }));
 vi.mock('./image/loadImage', async (importOriginal) => ({
@@ -26,26 +28,48 @@ const timings = {
 class TestWorker {
   static instances: TestWorker[] = [];
   static timedPreview = false;
+  static layOutText = false;
   onmessage: ((event: MessageEvent) => void) | null = null;
   onerror: (() => void) | null = null;
   terminated = false;
   runId = 0;
   previewRequestId = 0;
+  writingJob?: { toolpath: Toolpath; settings: Settings };
   terminate = vi.fn(() => { this.terminated = true; });
   constructor() { TestWorker.instances.push(this); }
-  postMessage(request: { type: string; id: number; requestId?: number; outputKey?: string }) {
+  postMessage(request: {
+    type: string; id: number; requestId?: number; outputKey?: string;
+    source?: { kind: string; document?: TextSource }; settings?: Settings; profile?: MachineProfile;
+  }) {
     if (request.type === 'run') this.runId = request.id;
     if (request.type === 'prepare-preview') this.previewRequestId = request.requestId ?? 0;
     queueMicrotask(() => {
       if (this.terminated) return;
       const send = (data: unknown) => this.onmessage?.({ data } as MessageEvent);
-      if (request.type === 'run') send({ type: 'result', id: request.id, warnings: [], stats, timings, sentAt: performance.timeOrigin + performance.now() });
+      if (request.type === 'run') {
+        if (TestWorker.layOutText && request.source?.kind === 'text' && request.source.document && request.settings && request.profile) {
+          const { settings, profile } = request;
+          const { toolpath, info } = layoutText(request.source.document);
+          const built = buildMovements(toolpath, settings, profile);
+          const pageStats = statistics(built.moves, undefined, { machineKind: profile.kind, safeZ: settings.safeZ, precision: settings.precision });
+          this.writingJob = { toolpath, settings };
+          send({
+            type: 'result', id: request.id, warnings: info.warnings, stats: pageStats, textPage: info,
+            timings: { ...timings, pathCount: toolpath.paths.length, movementCount: pageStats.movementCount },
+            sentAt: performance.timeOrigin + performance.now(),
+          });
+        } else send({ type: 'result', id: request.id, warnings: [], stats, timings, sentAt: performance.timeOrigin + performance.now() });
+      }
       if (request.type === 'prepare-preview') {
         const moves = TestWorker.timedPreview ? generated.moves : [];
         const endMinutes = Float64Array.from(moves, (_, index) => (index + 1) * 0.3 / moves.length);
         send({ type: 'preview-result', id: request.id, requestId: request.requestId, moves, timing: { endMinutes: endMinutes.buffer, totalMinutes: TestWorker.timedPreview ? 0.3 : 0 }, segments: moves.length, previewMs: 0 });
       }
-      if (request.type === 'serialize-gcode') send({ type: 'gcode-result', id: request.id, requestId: request.requestId, outputKey: request.outputKey, code: generated.code, characters: generated.code.length, lines: generated.code.trim().split('\n').length });
+      if (request.type === 'serialize-gcode') {
+        const { code } = this.writingJob && request.profile
+          ? generate(this.writingJob.toolpath, this.writingJob.settings, request.profile) : generated;
+        send({ type: 'gcode-result', id: request.id, requestId: request.requestId, outputKey: request.outputKey, code, characters: code.length, lines: code.trim().split('\n').length });
+      }
       if (request.type === 'extract') send({ type: 'error', id: request.id, message: 'Corrupt document fixture.' });
     });
   }
@@ -63,6 +87,7 @@ beforeEach(() => {
   localStorage.clear();
   TestWorker.instances = [];
   TestWorker.timedPreview = false;
+  TestWorker.layOutText = false;
   vi.stubGlobal('Worker', TestWorker);
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   vi.mocked(decodeImageFile).mockResolvedValue({ naturalWidth: 10, naturalHeight: 10, removeAttribute: vi.fn() } as unknown as HTMLImageElement);
@@ -202,5 +227,152 @@ describe('App workflow regressions', () => {
     await screen.findByText('G-code copied to the clipboard.');
     expect(screen.queryByRole('alert')).toBeNull();
     expect(writeText).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Paper setup and placement', () => {
+  const edit = (label: string, value: string) => {
+    const input = screen.getByLabelText(label);
+    const numeric = input instanceof HTMLInputElement && input.type === 'number';
+    if (numeric) fireEvent.focus(input);
+    fireEvent.change(input, { target: { value } });
+    if (numeric) fireEvent.blur(input);
+  };
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  const inputValue = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
+
+  it('keeps legacy artwork dimensions when editing paper and switching into and out of text', async () => {
+    localStorage.setItem('i2g-settings', JSON.stringify({ ...defaults, lockAspect: false, outputWidth: 72.25, outputHeight: 38, offsetX: 9, rotationDeg: 36 }));
+    render(<App />);
+    edit('Paper size', 'letter');
+    edit('Orientation', 'landscape');
+    edit('Source workflow', 'document');
+    expect(JSON.parse(localStorage.getItem('i2g-settings')!)).toMatchObject({ outputWidth: 72.25, outputHeight: 38, offsetX: 9, rotationDeg: 36 });
+    edit('Source workflow', 'artwork');
+    choose(new File(['fixture'], 'paper.png', { type: 'image/png' }));
+    await screen.findByText('paper.png');
+    expect(inputValue('Width (mm)')).toBe('72.25');
+    expect(inputValue('Height (mm)')).toBe('38');
+    expect(inputValue('X Position (mm)')).toBe('9');
+    expect(inputValue('Rotation (°)')).toBe('36');
+  });
+
+  it('applies named setup presets without dimensions and offers explicit position and rotation', async () => {
+    render(<App />);
+    choose(new File(['fixture'], 'preset.png', { type: 'image/png' }));
+    await screen.findByText('preset.png');
+    edit('Paper size', 'letter');
+    edit('Orientation', 'landscape');
+    edit('Output profile', 'pen');
+    edit('X Position (mm)', '27');
+    edit('Rotation (°)', '90');
+    fireEvent.click(screen.getByText('Setup presets'));
+    edit('Preset name', 'Letter plotter');
+    click('Save current setup');
+    edit('Paper size', 'a4');
+    edit('Output profile', 'cnc');
+    edit('Width (mm)', '52');
+    edit('X Position (mm)', '8');
+    edit('Rotation (°)', '12');
+    await act(async () => { click('Apply preset'); });
+    expect(inputValue('Paper size')).toBe('letter');
+    expect(inputValue('Output profile')).toBe('pen');
+    expect(inputValue('Width (mm)')).toBe('52');
+    expect(inputValue('X Position (mm)')).toBe('8');
+    expect(inputValue('Rotation (°)')).toBe('12');
+    fireEvent.click(screen.getByLabelText('Apply drawing position, rotation, and aspect lock'));
+    await act(async () => { click('Apply preset'); });
+    expect(inputValue('X Position (mm)')).toBe('27');
+    expect(inputValue('Rotation (°)')).toBe('90');
+    await act(async () => { click('Undo paper placement'); });
+    expect(inputValue('X Position (mm)')).toBe('8');
+    edit('Preset name', 'Renamed');
+    click('Rename preset');
+    expect(screen.getByRole('option', { name: 'Renamed' })).toBeTruthy();
+    click('Delete preset');
+    click('Confirm delete');
+    expect(screen.queryByRole('option', { name: 'Renamed' })).toBeNull();
+    expect(JSON.parse(localStorage.getItem('i2g-setup-presets-v1')!)).toEqual([]);
+  });
+
+  it('shows paper overflow in the legend while keeping machine-safe export available', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByText('Margins and paper position'));
+    edit('Paper X (mm)', '200');
+    choose(new File(['fixture'], 'margin.png', { type: 'image/png' }));
+    await screen.findByText('Paper / margin overflow');
+    expect(screen.queryByText('Machine-bound violation')).toBeNull();
+    click('Download G-code');
+    const confirm = await screen.findByRole('button', { name: /Accept warnings & Download G-code/ });
+    expect((confirm as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('reports a missing machine profile before applying its saved setup', () => {
+    localStorage.setItem('i2g-setup-presets-v1', JSON.stringify([{
+      id: 'missing', name: 'Old machine', profileId: 'missing-profile',
+      paper: {
+        size: 'a4', orientation: 'portrait', customWidthMm: 210, customHeightMm: 297,
+        leftMm: 15, rightMm: 15, topMm: 15, bottomMm: 15, xMm: 0, yMm: 0,
+      },
+      placement: { offsetXMm: 8, offsetYMm: 16, rotationDeg: 0, lockAspect: true },
+    }]));
+    render(<App />);
+    fireEvent.click(screen.getByText('Setup presets'));
+    edit('Saved setup', 'missing');
+    expect(screen.getByText(/machine profile is missing/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Apply preset' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(inputValue('Output profile')).toBe('cnc');
+  });
+
+  it('previews a text fit before changing size, undoes it, and captures separate reflowed downloads', async () => {
+    TestWorker.layOutText = true;
+    const files: { filename: string; blob: Blob }[] = [];
+    let blob: Blob;
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL(value: Blob) { blob = value; return 'blob:paper-placement-test'; }
+      static revokeObjectURL() {}
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      files.push({ filename: this.download, blob });
+    });
+    render(<App />);
+    edit('Output profile', 'pen');
+    edit('Work area width', '85');
+    edit('Work area height', '45');
+    edit('Source workflow', 'document');
+    edit('Editable plain text', `ALPHA BETA GAMMA DELTA${PAGE_BREAK}SECOND PAGE ZULU`);
+    const fitButton = await screen.findByRole('button', { name: 'Fit to drawable area' });
+    await waitFor(() => expect((fitButton as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(fitButton);
+    expect(screen.getByText(/Proposed output.*% of current scale/)).toBeTruthy();
+    expect(inputValue('Text size (mm)')).toBe('5');
+    click('Apply text scaling');
+    expect(Number(inputValue('Text size (mm)'))).toBeLessThan(5);
+    click('Undo paper placement');
+    expect(inputValue('Text size (mm)')).toBe('5');
+    click('Reflow text to drawable area');
+    expect(inputValue('Text size (mm)')).toBe('5');
+    await screen.findByText(/Output page 1 of [2-9]/);
+    const download = async (page: number) => {
+      click(`Download page ${page}`);
+      const confirm = await screen.findByRole('button', { name: 'Accept warnings & Download G-code' });
+      await waitFor(() => expect((confirm as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(confirm);
+      await waitFor(() => expect(files).toHaveLength(page));
+      return new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = reject;
+        reader.readAsText(files[page - 1].blob);
+      });
+    };
+    const first = await download(1);
+    click('Next');
+    await screen.findByText(/Output page 2 of [2-9]/);
+    const second = await download(2);
+    expect(files.map(({ filename }) => filename)).toEqual(['typed-text-page-1-text.gcode', 'typed-text-page-2-text.gcode']);
+    expect(first).toContain('; mode: text');
+    expect(second).toMatch(/^G1 X.* Y/m);
+    expect(first).not.toBe(second);
   });
 });

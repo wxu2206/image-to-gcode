@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { buildMovements } from '../core/gcode';
+import { buildMovements, generate, statistics } from '../core/gcode';
+import { containsBounds, defaultPaper, fitToDrawable, paperAreas } from '../core/paper';
+import { gcodeFilename } from '../utils/filename';
+import { packMoves, previewFromPacked } from '../workers/packedMoves';
 import { defaults, profiles } from '../core/machine';
 import { fontSamplePolylines, glyphPaths, strokeFonts, supportedCharacter } from './fonts';
 import { DOCUMENT_LIMITS, extractDocx, extractPdf, inflate, tokenizePdfContent, validateDocumentFile } from './import';
 import { layoutText } from './layout';
+import { reflowTextFrame, textOutputScale } from './placement';
 import { defaultTextLayout, PAGE_BREAK, type TextSource } from './types';
 
 const source = (text: string, change: Partial<TextSource> = {}): TextSource => ({ text, page: 0, layout: { ...defaultTextLayout }, ...change });
@@ -210,5 +214,57 @@ describe('stroke-font layout', () => {
     const moves = buildMovements(result.toolpath, settings, profiles[1]);
     expect(moves.moves.filter((move) => !move.working && !move.zOnly).length).toBeGreaterThan(1);
     expect(moves.moves.filter((move) => move.working).length).toBeGreaterThan(1);
+  });
+});
+
+describe('paper placement for imported text', () => {
+  const settings = {
+    ...defaults, outputWidth: 105, outputHeight: 148.5, workWidth: 65, workHeight: 38,
+    offsetX: 45, offsetY: 30, rotationDeg: 37, origin: 'top-left' as const, invertX: true, invertY: true,
+  };
+  const pen = { ...profiles[1], toolOn: 'M3', toolOff: 'M5' };
+  const drawable = paperAreas({ ...defaultPaper, xMm: -5, yMm: -8 }, settings).drawable!;
+
+  it('reflows an extracted PDF to the clipped width and height while preserving its physical text size', async () => {
+    const imported = await extractPdf(plainPdf('REPEATED WORDS '.repeat(35)));
+    const { placement, frame } = reflowTextFrame(settings, defaultTextLayout, drawable);
+    const next = { ...settings, ...placement };
+    const layout = { ...defaultTextLayout, ...frame };
+    expect(placement).toMatchObject({ outputWidth: 55, outputHeight: 31, rotationDeg: 0 });
+    expect(textOutputScale(next, layout)).toBe(textOutputScale(settings, defaultTextLayout));
+    const first = layoutText({ text: imported.text, layout, page: 0 });
+    expect(first.info.flowed).toBe(true);
+    expect(first.info.pageCount).toBeGreaterThan(1);
+    for (let page = 0; page < first.info.pageCount; page += 1) {
+      const output = layoutText({ text: imported.text, layout, page });
+      const built = buildMovements(output.toolpath, next, pen);
+      expect(containsBounds(drawable, statistics(built.moves).workingBounds!)).toBe(true);
+    }
+  });
+
+  it('explicitly scales a laid-out DOCX and exports separate original page boundaries', async () => {
+    const xml = '<w:document xmlns:w="x"><w:body><w:p><w:r><w:t>AAA</w:t><w:br w:type="page"/><w:t>XYZ</w:t></w:r></w:p></w:body></w:document>';
+    const imported = await extractDocx(storedZip('word/document.xml', xml));
+    const first = layoutText(source(imported.text));
+    const current = statistics(buildMovements(first.toolpath, settings, pen).moves);
+    const fitted = fitToDrawable(settings, current.workingBounds, drawable)!;
+    const next = { ...settings, ...fitted.placement };
+    expect(fitted.scale).toBeLessThan(1);
+    const textSize = defaultTextLayout.fontSizeMm * textOutputScale(settings, defaultTextLayout);
+    expect(defaultTextLayout.fontSizeMm * textOutputScale(next, defaultTextLayout)).toBeCloseTo(textSize * fitted.scale);
+    expect(first.info.pageCount).toBe(2);
+    const outputs = [0, 1].map((page) => {
+      const result = layoutText(source(imported.text, { page }));
+      const exported = generate(result.toolpath, next, pen);
+      const preview = previewFromPacked(packMoves(exported.moves), 'low');
+      expect(statistics(preview).workingBounds).toEqual(statistics(exported.moves).workingBounds);
+      expect(result.info.pageCount).toBe(2);
+      expect(exported.code).toContain('; mode: text');
+      expect(exported.code).toMatch(/^G1 X.* Y/m);
+      return { code: exported.code, filename: gcodeFilename(`sample.docx-page-${page + 1}`, 'text') };
+    });
+    expect(outputs[0].filename).toBe('sample-page-1-text.gcode');
+    expect(outputs[1].filename).toBe('sample-page-2-text.gcode');
+    expect(outputs[0].code).not.toBe(outputs[1].code);
   });
 });

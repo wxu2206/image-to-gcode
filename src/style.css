@@ -150,9 +150,9 @@ header {
   min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template-rows: auto auto minmax(180px, 1fr) auto;
+  grid-template-rows: auto auto minmax(180px, 1fr) auto auto;
   grid-template-columns: minmax(0, 1fr);
-  overflow: hidden;
+  overflow: auto;
 }
 
 .workspace-head {
@@ -1606,4 +1606,102 @@ pre i {
   .review-head h2 {
     font-size: 16px;
   }
+}
+
+/* Paper setup and machine-coordinate preview */
+.paper-controls h3,
+.paper-placement h3 {
+  margin-top: 0;
+}
+
+.paper-controls .settings-disclosure {
+  margin-top: 8px;
+  padding-top: 3px;
+}
+
+.paper-controls summary::before {
+  content: '▸';
+  padding-right: 6px;
+}
+
+.paper-controls details[open] > summary::before {
+  content: '▾';
+}
+
+.paper-controls .field-help,
+.paper-placement .field-help,
+.paper-fit-proposal {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.paper-controls .placement-actions,
+.paper-placement .placement-actions {
+  margin: 5px 0;
+}
+
+.paper-fit-proposal p {
+  margin: 5px 0;
+  overflow-wrap: anywhere;
+}
+
+.paper-fit-proposal {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+}
+
+.paper-preview-key {
+  min-width: 0;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.paper-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+}
+
+.paper-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.paper-legend i {
+  width: 12px;
+  border-top: 2px solid;
+}
+
+.key-machine { color: #768492; }
+.key-sheet { color: #9daec9; }
+.paper-legend .key-margins { color: #bec9dc; border-top-style: dashed; }
+.key-drawable { color: #69c4dd; }
+.key-working { color: var(--accent); }
+.paper-legend .key-travel { color: #9baab9; border-top-width: 1px; border-top-style: dashed; }
+.key-paper-overflow { color: var(--warning); }
+.key-machine-overflow { color: #ff767d; }
+
+.paper-preview-notices p {
+  margin: 4px 0 0;
+  color: var(--warning);
+}
+
+.toolpath-canvases .preview-empty {
+  position: relative;
+  padding: 10px;
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.drop[role="button"] .toolpath-canvases canvas {
+  cursor: pointer;
+  touch-action: auto;
 }

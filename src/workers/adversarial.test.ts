@@ -29,7 +29,7 @@ describe('packed movement integrity', () => {
     expect(() => previewFromPacked({ count: -1, coordinates: new Float64Array(), durations: new Float64Array(), flags: new Uint8Array() }, 'low')).toThrow('inconsistent');
   });
 
-  it('allows preview decimation to omit an extreme while canonical bounds still block export', () => {
+  it('retains an extreme at low preview quality and still blocks export', () => {
     const moves: Move[] = [];
     let cursor = 0;
     for (let index = 0; index < 20_000; index += 1) {
@@ -40,7 +40,7 @@ describe('packed movement integrity', () => {
     const preview = previewFromPacked(packMoves(moves), 'low');
     const previewMaxX = preview.reduce((maximum, move) => Math.max(maximum, move.from.x, move.to.x), -Infinity);
     const canonical = statistics(moves);
-    expect(previewMaxX).toBeLessThanOrEqual(1);
+    expect(previewMaxX).toBe(canonical.workingBounds?.maxX);
     expect(canonical.bounds?.maxX).toBe(1_000);
     const settings = { ...defaults, workWidth: 10, workHeight: 10, outputWidth: 5, outputHeight: 5 };
     expect(buildPreflight({ settings, stats: canonical, pathCount: 1, profile: profiles[1], warnings: [], placementPending: false, current: true }).status).toBe('blocked');

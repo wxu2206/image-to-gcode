@@ -1,9 +1,15 @@
+import type { Units } from '../core/types';
+import { fromMillimetres, toMillimetres } from '../core/units';
+import { displayNumber } from '../utils/displayNumber';
+import { NumberInput } from './NumberInput';
 import { fontSamplePolylines, strokeFonts } from '../text/fonts';
 import type { TextLayoutSettings } from '../text/types';
 
 type Props = {
   text: string;
   layout: TextLayoutSettings;
+  units?: Units;
+  scale?: number;
   page: number;
   pageCount: number;
   sourcePages: number;
@@ -20,11 +26,11 @@ function FontSample({ fontId }: { fontId: string }) {
   </svg>;
 }
 
-const numberValue = (value: string, fallback: number) => Number.isFinite(Number(value)) ? Number(value) : fallback;
-
-export function TextControls({ text, layout, page, pageCount, sourcePages, importWarnings, onText, onLayout, onPage }: Props) {
-  const usableWidth = Math.max(0, layout.pageWidthMm - layout.marginLeftMm - layout.marginRightMm);
-  const usableHeight = Math.max(0, layout.pageHeightMm - layout.marginTopMm - layout.marginBottomMm);
+export function TextControls({ text, layout, units = 'mm', scale = 1, page, pageCount, sourcePages, importWarnings, onText, onLayout, onPage }: Props) {
+  const physical = (value: number) => fromMillimetres(value * scale, units);
+  const logical = (value: number) => toMillimetres(value, units) / scale;
+  const usableWidth = physical(layout.pageWidthMm - layout.marginLeftMm - layout.marginRightMm);
+  const usableHeight = physical(layout.pageHeightMm - layout.marginTopMm - layout.marginBottomMm);
   return <section className="text-controls" aria-labelledby="text-controls-title">
     <h3 id="text-controls-title">Text / document</h3>
     <div className="control-group text-editor-group">
@@ -42,18 +48,12 @@ export function TextControls({ text, layout, page, pageCount, sourcePages, impor
     <details className="settings-disclosure text-layout-settings" open>
       <summary>Physical text layout</summary>
       <div className="grid">
-        <label>Text size (mm)<input type="number" min="0.5" max="100" step="0.25" value={layout.fontSizeMm} onChange={(event) => onLayout({ fontSizeMm: numberValue(event.target.value, layout.fontSizeMm) })} /></label>
-        <label>Line spacing (×)<input type="number" min="0.5" max="10" step="0.05" value={layout.lineSpacing} onChange={(event) => onLayout({ lineSpacing: numberValue(event.target.value, layout.lineSpacing) })} /></label>
-        <label>Letter spacing (mm)<input type="number" min={-layout.fontSizeMm * .5} max="100" step="0.1" value={layout.letterSpacingMm} onChange={(event) => onLayout({ letterSpacingMm: numberValue(event.target.value, layout.letterSpacingMm) })} /></label>
+        <label>Text size ({units})<NumberInput min={0} max={physical(100)} step="any" value={physical(layout.fontSizeMm)} onValue={(value) => onLayout({ fontSizeMm: logical(value) })} /></label>
+        <label>Line spacing (×)<NumberInput min="0" max="10" step="any" value={layout.lineSpacing} onValue={(value) => onLayout({ lineSpacing: value })} /></label>
+        <label>Letter spacing ({units})<NumberInput min={physical(-layout.fontSizeMm * .5)} max={physical(100)} step="any" value={physical(layout.letterSpacingMm)} onValue={(value) => onLayout({ letterSpacingMm: logical(value) })} /></label>
         <label>Alignment<select value={layout.alignment} onChange={(event) => onLayout({ alignment: event.target.value as TextLayoutSettings['alignment'] })}><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
-        <label>Usable width (mm)<input type="number" min="1" max="2000" step="1" value={usableWidth} onChange={(event) => onLayout({ pageWidthMm: numberValue(event.target.value, usableWidth) + layout.marginLeftMm + layout.marginRightMm })} /></label>
-        <label>Usable height (mm)<input type="number" min="1" max="2000" step="1" value={usableHeight} onChange={(event) => onLayout({ pageHeightMm: numberValue(event.target.value, usableHeight) + layout.marginTopMm + layout.marginBottomMm })} /></label>
-        <label>Top margin (mm)<input type="number" min="0" step="1" value={layout.marginTopMm} onChange={(event) => onLayout({ marginTopMm: numberValue(event.target.value, layout.marginTopMm) })} /></label>
-        <label>Right margin (mm)<input type="number" min="0" step="1" value={layout.marginRightMm} onChange={(event) => onLayout({ marginRightMm: numberValue(event.target.value, layout.marginRightMm) })} /></label>
-        <label>Bottom margin (mm)<input type="number" min="0" step="1" value={layout.marginBottomMm} onChange={(event) => onLayout({ marginBottomMm: numberValue(event.target.value, layout.marginBottomMm) })} /></label>
-        <label>Left margin (mm)<input type="number" min="0" step="1" value={layout.marginLeftMm} onChange={(event) => onLayout({ marginLeftMm: numberValue(event.target.value, layout.marginLeftMm) })} /></label>
       </div>
-      <small className="field-help">Page: {layout.pageWidthMm.toFixed(1)} × {layout.pageHeightMm.toFixed(1)} mm including margins. Text wraps inside the usable area and explicit line breaks are preserved.</small>
+      <small className="field-help">Current wrapping area {displayNumber(usableWidth)} × {displayNumber(usableHeight)} {units}. Use Reflow text to apply the drawable area to wrapping and pagination.</small>
     </details>
     <div className={`page-picker ${pageCount > 1 ? 'has-overflow' : ''}`}><b>Output page {Math.min(page + 1, pageCount)} of {pageCount}</b>{pageCount > 1 && <span>Content continues onto separate jobs; nothing is clipped or shrunk.</span>}<div><button type="button" disabled={page <= 0} onClick={() => onPage(page - 1)}>Previous</button><button type="button" disabled={page + 1 >= pageCount} onClick={() => onPage(page + 1)}>Next</button></div></div>
   </section>;

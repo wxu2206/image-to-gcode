@@ -10,7 +10,8 @@ Try it online: https://imagetogcode.ca/
 
 * PNG, JPEG, WebP, and native SVG import with drag/drop
 * Dedicated Text / Document workflow with direct typing and local DOCX or text-PDF extraction
-* Editable extracted text, explicit imported-page markers, word wrapping, margins, alignment, and separately exported output pages
+* Editable extracted text, explicit imported-page markers, word wrapping, alignment, and separately exported output pages
+* Shared paper setup, drawable-area fit, and local setup presets for raster, SVG, and text jobs
 * Three bundled MIT-licensed, true single-line stroke fonts with direct vector writing paths and unsupported-character warnings
 * Raster scanline, contour/outline, grayscale engraving, and SVG centerline conversion
 * Interactive 2D toolpath preview with work-area boundary, travel vs working moves, zoom, and playback
@@ -32,11 +33,21 @@ Run quality checks with `npm test`, `npm run typecheck`, `npm run lint`, and cre
 
 `src/core/image.ts` processes raster pixels and `conversion.ts` converts them to typed geometry. Native SVG follows a separate secure path: `src/vector/parseSvg.ts` copies supported XML geometry into a DOM-free typed model, then `flatten.ts` adaptively converts curves using the physical Toolpath Detail tolerance in the worker. Text and documents are reduced to bounded plain text in `document.worker.ts`; `src/text/layout.ts` lays out locally bundled stroke-font geometry in the toolpath worker. All sources then share coordinate transforms, packed canonical movements, statistics, preview, safety validation, and post-processing. Text intentionally bypasses path reordering/reversal so character order and authored stroke direction remain intact. Trusted modules in `src/postprocessors/` validate the selected machine capabilities and translate canonical movements into controller-specific G-code on demand in the worker. React UI code orchestrates state and rendering; uploaded source data is not persisted.
 
+### Paper setup and placement
+
+Choose A4 (210 × 297 mm), Letter (215.9 × 279.4 mm), or Custom, then set the orientation. **Margins and paper position** controls the four margins and the location of the paper's lower-left corner in machine XY. Paper dimensions are independent of the machine's travel limits. The drawable area is the portion of the inner margins that the machine can reach. Changing paper settings preserves the drawing's size, position, and text layout.
+
+**Fit to drawable area** proposes a physical output size and a uniform scale before applying the fit. It accounts for rotation and leaves smaller output at its current scale. **Centre on paper** moves the working paths to the centre of the sheet and preserves their dimensions. **Undo paper placement** reverses the latest drawing placement action while keeping the source and other settings. The preview's fit button frames the sheet, machine work area, and drawing together.
+
+In the Toolpath preview, amber shows working segments crossing the paper or margins. Red shows out-of-machine working segments, and dashed red shows out-of-machine travel or parking. Paper overflow is advisory. Machine-bound violations continue to block export through preflight.
+
+**Setup presets** saves the paper settings, a reference to an existing output profile, and optional drawing position, rotation, and aspect lock. Review the values displayed before applying a preset. Applying a setup preserves drawing dimensions and wrapping. Presets are stored in this browser and contain only setup settings.
+
 ### Text and document support
 
 Choose **Text / document** under Source workflow, then type into the editor or import one `.docx` or text-based `.pdf`. Import and decompression happen in a cancellable browser worker; the document is never uploaded. Extracted content is plain text only—document HTML and embedded content are neither rendered nor executed. PDF source-page boundaries appear as `--- DOCUMENT PAGE BREAK ---` markers in the editor and force a new output page.
 
-The selected plotter font replaces fonts from the source document. Exact typography, columns, tables, images, headers/footers, and rich formatting are not preserved. Layout uses physical millimetres for text size, letter spacing, usable area, and margins. Explicit line breaks are retained, words wrap within the usable area, and vertical overflow creates additional output pages instead of clipping, shrinking, or overlapping content. Select, preview, preflight, and export each output page separately so paper can be changed between jobs. Preview and export are generated from the same canonical movements.
+The selected plotter font replaces fonts from the source document. Exact typography, columns, tables, images, headers/footers, and rich formatting are not preserved. Text and paper measurements are stored in millimetres and shown in the selected units. **Reflow text to drawable area** updates wrapping and pagination at the current text size and sets rotation to 0°. The existing line and page breaks are preserved when you apply **Fit to drawable area**; its confirmation shows the resulting text size before scaling the laid-out page. Reflow retains explicit line and page breaks and creates additional pages for vertical overflow. Select, preview, preflight, and export each output page separately so paper can be changed between jobs. Preview and export are generated from the same canonical movements.
 
 The bundled Plotter Simplex, Plotter Script, and Plotter Technical faces are original single-line centerline fonts, not outline fonts labeled as handwriting. Their MIT notice is retained in `public/fonts/LICENSE.txt`. Unsupported characters are reported visibly and occupy their normal advance rather than disappearing and collapsing the surrounding text.
 
