@@ -141,7 +141,7 @@ export function buildPreflight(input: PreflightInput): PreflightResult {
       'completed-revision',
       'blocking',
       'Completed revision',
-      placementPending ? 'Image placement is still updating.' : 'No completed toolpath is available for the current output settings.',
+      placementPending ? 'Drawing placement is still updating.' : 'No completed toolpath is available for the current output settings.',
     ));
 
   checks.push(generalErrors.length

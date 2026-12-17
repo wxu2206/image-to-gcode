@@ -32,13 +32,17 @@ function validMove(value: unknown): value is Move {
     && typeof value.working === 'boolean';
 }
 
-function validBounds(value: unknown): boolean {
+function validXYBounds(value: unknown): boolean {
   return value === null || (record(value)
     && finite(value.minX) && finite(value.maxX)
     && finite(value.minY) && finite(value.maxY)
+    && value.minX <= value.maxX && value.minY <= value.maxY);
+}
+
+function validBounds(value: unknown): boolean {
+  return value === null || (record(value) && validXYBounds(value)
     && (value.minZ === null || finite(value.minZ))
     && (value.maxZ === null || finite(value.maxZ))
-    && value.minX <= value.maxX && value.minY <= value.maxY
     && ((value.minZ === null && value.maxZ === null) || (finite(value.minZ) && finite(value.maxZ) && value.minZ <= value.maxZ)));
 }
 
@@ -65,7 +69,7 @@ function validStats(value: unknown): value is ToolpathStats {
     && integer(value.movementCount) && integer(value.working) && integer(value.travels) && integer(value.toolLifts) && nonNegative(value.travelEfficiency) && value.travelEfficiency <= 1
     && nonNegative(value.time) && record(value.estimate)
     && nonNegative(value.estimate.totalMinutes) && nonNegative(value.estimate.workMinutes) && nonNegative(value.estimate.travelMinutes)
-    && validBounds(value.bounds) && validDiagnostics(value.diagnostics))) return false;
+    && validBounds(value.bounds) && validXYBounds(value.workingBounds) && validXYBounds(value.travelBounds) && validDiagnostics(value.diagnostics))) return false;
   return Math.abs(value.total - (value.work + value.travel)) <= 1e-8 * Math.max(1, value.total)
     && value.movementCount === value.working + value.travels
     && Math.abs(value.time - value.estimate.totalMinutes) <= 1e-8 * Math.max(1, value.time)
