@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#101318"/>
+  <g transform="translate(540 134) scale(5)" fill="none" stroke="#d8e0eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 7h-9"/>
+    <path d="M14 17H5"/>
+    <circle cx="17" cy="17" r="3"/>
+    <circle cx="7" cy="7" r="3"/>
+  </g>
+  <text x="600" y="346" text-anchor="middle" font-family="Inter, sans-serif" font-size="78" font-weight="700" letter-spacing="1" fill="#d8e0eb">image<tspan fill="#39d98a">→</tspan>gcode</text>
+  <text x="600" y="405" text-anchor="middle" font-family="Inter, sans-serif" font-size="20" font-weight="700" letter-spacing="4" fill="#9baab9">LOCAL CAM</text>
+</svg>
