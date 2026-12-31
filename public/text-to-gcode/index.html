@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Text, DOCX &amp; PDF to G-code Converter | Pen Plotter Guide</title>
+    <meta name="description" content="Convert typed text, DOCX, or text-based PDF into single-line writing paths for a pen plotter. Learn layout, stroke fonts, separate pages and import limits." />
+    <link rel="canonical" href="https://imagetogcode.ca/text-to-gcode/" />
+    <link rel="stylesheet" href="/guides.css" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Image to G-code" />
+    <meta property="og:title" content="Text, DOCX &amp; PDF to G-code Converter | Pen Plotter Guide" />
+    <meta property="og:description" content="Convert typed text, DOCX, or text-based PDF into single-line writing paths for a pen plotter. Learn layout, stroke fonts, separate pages and import limits." />
+    <meta property="og:url" content="https://imagetogcode.ca/text-to-gcode/" />
+    <meta property="og:image" content="https://imagetogcode.ca/social-preview.png" />
+    <meta property="og:image:alt" content="Image to G-code logo on a dark background" />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body class="guide-page">
+    <nav class="guide-nav" aria-label="Site navigation">
+      <a href="/">Image to G-code</a>
+      <a href="/#about-converter">All conversion guides</a>
+    </nav>
+    <main>
+      <p class="guide-kicker">Conversion guide</p>
+      <h1>Convert text, DOCX or PDF to G-code</h1>
+      <p>If you want a pen plotter to write rather than trace the outlines of a raster image, use the Text / document workflow. Image to G-code lays out editable plain text using bundled single-line stroke fonts and generates vector writing paths.</p>
+      <p><a class="guide-action" href="/">Open the free converter</a></p>
+      <h2>Create a writing job</h2>
+      <ol>
+        <li>Choose <strong>Text / document</strong> in Source workflow. Type or paste plain text, or import a DOCX or text-based PDF to extract its text locally.</li>
+        <li>Review and edit extracted text. Choose Plotter Simplex, Plotter Script or Plotter Technical from the bundled fonts. The source document's fonts and styling are replaced.</li>
+        <li>Set physical page dimensions, text size, line and letter spacing, margins and alignment. Words wrap within the usable area; vertical overflow creates additional output pages rather than clipping text.</li>
+        <li>Review page boundaries and unsupported-character warnings. Select each output page separately, inspect its toolpath and preflight, then export the pages separately.</li>
+      </ol>
+      <h2>What comes across from Word and PDF?</h2>
+      <p>DOCX import extracts the main document body and practical paragraph, tab, line-break and page-break structure. Common text-based PDFs are supported, and extracted PDF page boundaries appear as editable document page-break markers. The tool is not a PDF renderer and does not preserve exact typography, columns, images, tables or rich formatting.</p>
+      <p>Scanned or image-only PDFs need text recognition (OCR) elsewhere before import. Legacy .doc files must be converted to .docx, and encrypted documents are not supported. The 25 MiB document limit and additional processing limits apply. Split oversized documents before importing.</p>
+      <h2>Single-line fonts and page layout</h2>
+      <p>The bundled fonts generate stroke centerlines instead of the double outlines of filled fonts. They currently cover printable ASCII; unsupported characters are flagged rather than silently treated as valid writing. Check the preview and edit or replace characters you cannot reproduce with the selected font.</p>
+      <p>Page dimensions, margins and layout are physical measurements, not a guarantee of printer-style pagination. Confirm that the selected page fits the configured machine work area, and inspect all warnings before each export.</p>
+      <h2>Before exporting</h2>
+      <p class="guide-warning">Generated G-code must be inspected and your machine configuration verified before use. Toolpath preview and preflight do not guarantee real-machine safety. Never run unreviewed output on a machine.</p>
+      <p>Image to G-code requires no account, is open source under the <a href="https://github.com/wxu2206/image-to-gcode/blob/main/LICENSE">MIT license</a>, and processes source files locally in your browser. The converter is in beta.</p>
+      <h2>Related guides</h2>
+      <ul>
+        <li><a href="/svg-to-gcode/">Convert SVG to G-code</a></li>
+        <li><a href="/png-to-gcode/">Convert PNG, JPEG or WebP to G-code</a></li>
+      </ul>
+      <p><a class="guide-action" href="/">Open Image to G-code</a> · <a href="https://github.com/wxu2206/image-to-gcode">Project documentation on GitHub</a></p>
+    </main>
+  </body>
+</html>
