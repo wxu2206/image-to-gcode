@@ -33,6 +33,15 @@
         <li>Use the placement controls to set the physical dimensions and position. Toolpath Detail sets the maximum physical curve-flattening deviation in millimetres. Smaller values produce finer approximations, but may create many more movements.</li>
         <li>Switch to Toolpath preview and inspect the path and travel movements. Review the selected Output profile, units, work area, origin and preflight results before exporting.</li>
       </ol>
+      <section aria-labelledby="svg-example">
+        <h2 id="svg-example">Try a free sample SVG</h2>
+        <figure class="guide-example">
+          <img src="/examples/curves-and-lines.svg" width="400" height="280" alt="A rounded rectangle surrounding a circle, flowing curves, zigzag and horizontal line." />
+          <figcaption>Curves and lines — a 100 × 70 mm source canvas. All six shapes are unfilled strokes.</figcaption>
+        </figure>
+        <p><a class="guide-action" href="/examples/curves-and-lines.svg" download>Download sample SVG</a> <span class="guide-note">SVG · under 1 KiB · <a href="/examples/LICENSE.txt">MIT license</a></span></p>
+        <p>Save the file and import it in Image / vector mode. Compare the Original and Toolpath previews, then try different Toolpath Detail values to see how curves are approximated. The SVG canvas size describes the file, not your machine's output dimensions. This original artwork is a preview/export test input only, not a calibration pattern or machine-ready job.</p>
+      </section>
       <h2>What SVG geometry is supported?</h2>
       <p>Paths (including cubic and quadratic curves and arcs), lines, polylines, polygons, rectangles, circles, ellipses and groups are supported, along with common nested transforms and viewBox mapping. Stroke geometry is plotted along the centerline; changing stroke width in the source does not offset the toolpath.</p>
       <p>Fill-only objects become outlines with a warning. Hatch filling, SVG text, external resources, embedded images, symbols, stylesheets, clipping, masks, filters, patterns and gradients are not fully interpreted. If your drawing depends on text or symbols, convert them to actual vector paths in your SVG editor and check the result. Use a raster source instead if the appearance depends on visual effects.</p>
