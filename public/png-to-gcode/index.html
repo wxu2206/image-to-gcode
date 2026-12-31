@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PNG, JPEG &amp; WebP to G-code Converter | Raster Guide</title>
+    <meta name="description" content="Convert PNG, JPEG or WebP artwork to G-code. Compare scanline, contour and grayscale modes, image processing, physical detail and toolpath preview." />
+    <link rel="canonical" href="https://imagetogcode.ca/png-to-gcode/" />
+    <link rel="stylesheet" href="/guides.css" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Image to G-code" />
+    <meta property="og:title" content="PNG, JPEG &amp; WebP to G-code Converter | Raster Guide" />
+    <meta property="og:description" content="Convert PNG, JPEG or WebP artwork to G-code. Compare scanline, contour and grayscale modes, image processing, physical detail and toolpath preview." />
+    <meta property="og:url" content="https://imagetogcode.ca/png-to-gcode/" />
+    <meta property="og:image" content="https://imagetogcode.ca/social-preview.png" />
+    <meta property="og:image:alt" content="Image to G-code logo on a dark background" />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body class="guide-page">
+    <nav class="guide-nav" aria-label="Site navigation">
+      <a href="/">Image to G-code</a>
+      <a href="/#about-converter">All conversion guides</a>
+    </nav>
+    <main>
+      <p class="guide-kicker">Conversion guide</p>
+      <h1>Convert PNG, JPEG or WebP to G-code</h1>
+      <p>Raster images contain pixels rather than editable vector paths. Image to G-code uses the selected conversion mode and image-processing settings to turn those pixels into a two-dimensional toolpath. It does not reconstruct a 3D model from a photograph.</p>
+      <p><a class="guide-action" href="/">Open the free converter</a></p>
+      <h2>Choose the right conversion mode</h2>
+      <ul>
+        <li><strong>Raster / scanline:</strong> creates rows of working paths from the processed image. Consider this for filled monochrome artwork.</li>
+        <li><strong>Contour / outline:</strong> follows boundaries detected in the processed image. Consider this for silhouettes and high-contrast shapes; a thick line can produce two edges, not a single centerline.</li>
+        <li><strong>Grayscale engraving:</strong> represents tonal variation in the generated paths. Inspect the selected controller profile and its supported tool model; preview alone does not establish a suitable physical engraving result.</li>
+      </ul>
+      <h2>Convert a raster image</h2>
+      <ol>
+        <li>In Image / vector workflow, import a PNG, JPEG or WebP. A high-contrast source often makes a line or silhouette clearer.</li>
+        <li>Choose a conversion mode and compare Original and Processed previews. Under Advanced settings, try the appropriate filter (grayscale, threshold, edge detection or dithering), then check what detail is lost or retained.</li>
+        <li>Set physical size and placement. Adjust Toolpath Detail and, where appropriate, line spacing. Fine detail increases processing and G-code size; the machine may not be able to reproduce it. Preview Quality changes canvas rendering only, not exported paths.</li>
+        <li>Inspect Toolpath preview, travel moves and work-area bounds. Verify the Output profile, units, configuration and preflight results before copying or downloading G-code.</li>
+      </ol>
+      <h2>Which image file should I choose?</h2>
+      <p>PNG is useful for clean graphics and screenshots because it preserves pixel values without lossy compression. JPEG is common for photos, but compression artifacts may create unwanted edges. WebP can also be imported. A supported native SVG is preferable when you already have vector lines.</p>
+      <p>Raster sources are limited to 40 MiB and 48 million pixels. Reduce or split an oversized image before importing; an extremely detailed toolpath can still exceed processing limits even when the input file is small.</p>
+      <h2>Before exporting</h2>
+      <p class="guide-warning">Generated G-code must be inspected and your machine configuration verified before use. Toolpath preview and preflight do not guarantee real-machine safety. Never run unreviewed output on a machine.</p>
+      <p>Image to G-code requires no account, is open source under the <a href="https://github.com/wxu2206/image-to-gcode/blob/main/LICENSE">MIT license</a>, and processes source files locally in your browser. The converter is in beta.</p>
+      <h2>Related guides</h2>
+      <ul>
+        <li><a href="/svg-to-gcode/">Convert SVG to G-code</a></li>
+        <li><a href="/text-to-gcode/">Convert text, DOCX or PDF to G-code</a></li>
+      </ul>
+      <p><a class="guide-action" href="/">Open Image to G-code</a> · <a href="https://github.com/wxu2206/image-to-gcode">Project documentation on GitHub</a></p>
+    </main>
+  </body>
+</html>
