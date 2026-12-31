@@ -33,6 +33,14 @@
         <li>Set physical page dimensions, text size, line and letter spacing, margins and alignment. Words wrap within the usable area; vertical overflow creates additional output pages rather than clipping text.</li>
         <li>Review page boundaries and unsupported-character warnings. Select each output page separately, inspect its toolpath and preflight, then export the pages separately.</li>
       </ol>
+      <section aria-labelledby="text-example">
+        <h2 id="text-example">Try a plain-text sample</h2>
+        <p>Copy the example below into the editable text box in Text / document workflow. It uses printable ASCII, line breaks, upper- and lower-case letters, digits and punctuation. No document import is needed.</p>
+        <pre class="guide-text-example">Curves and Lines
+Preview sample 0123456789
+A quick fox jumps over a line.</pre>
+        <p>Compare the three stroke fonts, change the text size and preview how the longest line wraps. This original text is provided under the <a href="/examples/LICENSE.txt">MIT license</a> as a preview/export test input only, not a machine-ready job.</p>
+      </section>
       <h2>What comes across from Word and PDF?</h2>
       <p>DOCX import extracts the main document body and practical paragraph, tab, line-break and page-break structure. Common text-based PDFs are supported, and extracted PDF page boundaries appear as editable document page-break markers. The tool is not a PDF renderer and does not preserve exact typography, columns, images, tables or rich formatting.</p>
       <p>Scanned or image-only PDFs need text recognition (OCR) elsewhere before import. Legacy .doc files must be converted to .docx, and encrypted documents are not supported. The 25 MiB document limit and additional processing limits apply. Split oversized documents before importing.</p>

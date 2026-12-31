@@ -39,6 +39,15 @@
         <li>Set physical size and placement. Adjust Toolpath Detail and, where appropriate, line spacing. Fine detail increases processing and G-code size; the machine may not be able to reproduce it. Preview Quality changes canvas rendering only, not exported paths.</li>
         <li>Inspect Toolpath preview, travel moves and work-area bounds. Verify the Output profile, units, configuration and preflight results before copying or downloading G-code.</li>
       </ol>
+      <section aria-labelledby="png-example">
+        <h2 id="png-example">Try a free sample PNG</h2>
+        <figure class="guide-example">
+          <img src="/examples/shapes-and-tones.png" width="640" height="448" alt="A dark ring and triangle above four rectangular swatches increasing from dark to light gray." />
+          <figcaption>Shapes and tones — 640 × 448 pixels, 8-bit grayscale PNG.</figcaption>
+        </figure>
+        <p><a class="guide-action" href="/examples/shapes-and-tones.png" download>Download sample PNG</a> <span class="guide-note">PNG · under 5 KiB · <a href="/examples/LICENSE.txt">MIT license</a></span></p>
+        <p>Save and import the image. Compare Contour / outline and Raster / scanline previews, or change the threshold to see which gray swatches remain. Grayscale engraving mode retains tonal information in its paths. The image has pixel dimensions, not a fixed machine size. It is a preview/export test input only, not a machine-ready job.</p>
+      </section>
       <h2>Which image file should I choose?</h2>
       <p>PNG is useful for clean graphics and screenshots because it preserves pixel values without lossy compression. JPEG is common for photos, but compression artifacts may create unwanted edges. WebP can also be imported. A supported native SVG is preferable when you already have vector lines.</p>
       <p>Raster sources are limited to 40 MiB and 48 million pixels. Reduce or split an oversized image before importing; an extremely detailed toolpath can still exceed processing limits even when the input file is small.</p>
