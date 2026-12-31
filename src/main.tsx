@@ -1,3 +1,4 @@
+import { initializeMonitoring } from './monitoring';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AlertTriangle, Copy, Download, Pause, Play, RotateCcw, Settings2, ZoomIn, ZoomOut } from 'lucide-react';
@@ -1033,4 +1034,5 @@ export function App() {
   </div>;
 }
 
+initializeMonitoring();
 createRoot(document.getElementById('root')!).render(<AppErrorBoundary><App /></AppErrorBoundary>);
