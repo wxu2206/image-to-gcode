@@ -3,11 +3,46 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Convert local images, SVG geometry, and plain-text documents into previewable machine movements and G-code." />
-    <title>Image to G-code</title>
+    <meta name="description" content="Free, open-source G-code converter for PNG, JPEG, WebP, SVG, and plain-text documents. Preview toolpaths and check machine settings locally in your browser." />
+    <link rel="canonical" href="https://imagetogcode.ca/" />
+    <link rel="stylesheet" href="/guides.css" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Image to G-code" />
+    <meta property="og:title" content="Image to G-code | Free PNG, JPEG, SVG &amp; Text Converter" />
+    <meta property="og:description" content="Convert images, SVG geometry, and plain-text documents into previewable G-code. Everything stays in your browser." />
+    <meta property="og:url" content="https://imagetogcode.ca/" />
+    <meta property="og:image" content="https://imagetogcode.ca/social-preview.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Image to G-code logo on a dark background" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Image to G-code | Free PNG, JPEG, SVG &amp; Text Converter" />
+    <meta name="twitter:description" content="Convert images, SVG geometry, and plain-text documents into previewable G-code. Everything stays in your browser." />
+    <meta name="twitter:image" content="https://imagetogcode.ca/social-preview.png" />
+    <meta name="twitter:image:alt" content="Image to G-code logo on a dark background" />
+    <title>Image to G-code | Free PNG, JPEG, SVG &amp; Text Converter</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root" tabindex="-1"></div>
+    <section id="about-converter" tabindex="-1" class="converter-info" aria-labelledby="about-title">
+      <h1 id="about-title">Free image to G-code converter</h1>
+      <p>Convert PNG, JPEG, WebP and SVG artwork, typed text, DOCX files and text-based PDFs into toolpaths for CNC, pen plotters and supported laser-style machine profiles. Image to G-code is open source under the MIT license, requires no account, and processes source files locally in your browser.</p>
+      <h2>Choose a source</h2>
+      <nav aria-label="Conversion guides">
+        <ul>
+          <li><a href="/svg-to-gcode/" target="_blank" rel="noopener">SVG to G-code</a> — import supported vector geometry without rasterizing it.</li>
+          <li><a href="/png-to-gcode/" target="_blank" rel="noopener">PNG, JPEG and WebP to G-code</a> — compare raster scanline, contour and grayscale modes.</li>
+          <li><a href="/text-to-gcode/" target="_blank" rel="noopener">Text, DOCX and PDF to G-code</a> — generate single-line writing paths with separate output pages.</li>
+        </ul>
+        <p class="guide-note">Guides open in a new tab so you can keep your current job.</p>
+      </nav>
+      <h2>Preview and verify before exporting</h2>
+      <p>Set the physical output size, placement and appropriate controller profile. The interactive toolpath preview shows working and travel movements, and preflight checks the selected configuration before export. Inspect all generated G-code: a preview is not a guarantee of real-machine safety.</p>
+      <p>SVG support covers a subset of geometry, not every SVG feature. Documents are imported as plain text rather than reproduced as printed pages; scanned PDFs need OCR elsewhere first. <a href="https://github.com/wxu2206/image-to-gcode">View source code, limitations and project documentation on GitHub.</a></p>
+      <noscript><p>JavaScript is required to use the converter; the guides are available without JavaScript.</p></noscript>
+      <p><a href="#root">Return to the converter</a></p>
+    </section>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

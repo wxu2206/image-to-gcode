@@ -84,6 +84,17 @@ header {
   justify-content: flex-end;
 }
 
+.guide-link {
+  color: var(--muted);
+  padding: 7px;
+  text-underline-offset: 3px;
+}
+
+.guide-link:hover,
+.guide-link:focus-visible {
+  color: var(--accent);
+}
+
 .brand {
   display: flex;
   align-items: center;

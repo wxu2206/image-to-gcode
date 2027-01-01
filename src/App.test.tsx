@@ -97,6 +97,13 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe('App workflow regressions', () => {
+  it('offers a native link to the static guides without leaving the current job', () => {
+    render(<App />);
+    const link = screen.getByRole('link', { name: 'Guides' });
+    expect(link.getAttribute('href')).toBe('#about-converter');
+    expect(link.hasAttribute('target')).toBe(false);
+  });
+
   it.each(['during playback', 'after completion', 'after clearing text'])('invalidates elapsed time and obsolete animation callbacks %s', async (scenario) => {
     TestWorker.timedPreview = true;
     const callbacks: FrameRequestCallback[] = [];
