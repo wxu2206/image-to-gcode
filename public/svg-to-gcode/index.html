@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SVG to G-code Converter | Native Vector Guide</title>
+    <meta name="description" content="Convert supported SVG vector geometry into G-code without rasterizing it. Learn about centerlines, curve detail, supported shapes, placement and preflight." />
+    <link rel="canonical" href="https://imagetogcode.ca/svg-to-gcode/" />
+    <link rel="stylesheet" href="/guides.css" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Image to G-code" />
+    <meta property="og:title" content="SVG to G-code Converter | Native Vector Guide" />
+    <meta property="og:description" content="Convert supported SVG vector geometry into G-code without rasterizing it. Learn about centerlines, curve detail, supported shapes, placement and preflight." />
+    <meta property="og:url" content="https://imagetogcode.ca/svg-to-gcode/" />
+    <meta property="og:image" content="https://imagetogcode.ca/social-preview.png" />
+    <meta property="og:image:alt" content="Image to G-code logo on a dark background" />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body class="guide-page">
+    <nav class="guide-nav" aria-label="Site navigation">
+      <a href="/">Image to G-code</a>
+      <a href="/#about-converter">All conversion guides</a>
+    </nav>
+    <main>
+      <p class="guide-kicker">Conversion guide</p>
+      <h1>Convert SVG to G-code</h1>
+      <p>SVG is a good starting point for line drawings, logos and vector artwork because the source already describes paths. Image to G-code reads supported geometry directly instead of turning it into pixels first.</p>
+      <p><a class="guide-action" href="/">Open the free converter</a></p>
+      <h2>Convert a vector drawing</h2>
+      <ol>
+        <li>Choose <strong>Image / vector</strong> in Source workflow and import a single SVG file. Native SVG vectors mode is selected automatically.</li>
+        <li>Check the Original preview and any SVG warnings. Confirm that all expected geometry was imported.</li>
+        <li>Use the placement controls to set the physical dimensions and position. Toolpath Detail sets the maximum physical curve-flattening deviation in millimetres. Smaller values produce finer approximations, but may create many more movements.</li>
+        <li>Switch to Toolpath preview and inspect the path and travel movements. Review the selected Output profile, units, work area, origin and preflight results before exporting.</li>
+      </ol>
+      <section aria-labelledby="svg-example">
+        <h2 id="svg-example">Try a free sample SVG</h2>
+        <figure class="guide-example">
+          <img src="/examples/curves-and-lines.svg" width="400" height="280" alt="A rounded rectangle surrounding a circle, flowing curves, zigzag and horizontal line." />
+          <figcaption>Curves and lines — a 100 × 70 mm source canvas. All six shapes are unfilled strokes.</figcaption>
+        </figure>
+        <p><a class="guide-action" href="/examples/curves-and-lines.svg" download>Download sample SVG</a> <span class="guide-note">SVG · under 1 KiB · <a href="/examples/LICENSE.txt">MIT license</a></span></p>
+        <p>Save the file and import it in Image / vector mode. Compare the Original and Toolpath previews, then try different Toolpath Detail values to see how curves are approximated. The SVG canvas size describes the file, not your machine's output dimensions. This original artwork is a preview/export test input only, not a calibration pattern or machine-ready job.</p>
+      </section>
+      <h2>What SVG geometry is supported?</h2>
+      <p>Paths (including cubic and quadratic curves and arcs), lines, polylines, polygons, rectangles, circles, ellipses and groups are supported, along with common nested transforms and viewBox mapping. Stroke geometry is plotted along the centerline; changing stroke width in the source does not offset the toolpath.</p>
+      <p>Fill-only objects become outlines with a warning. Hatch filling, SVG text, external resources, embedded images, symbols, stylesheets, clipping, masks, filters, patterns and gradients are not fully interpreted. If your drawing depends on text or symbols, convert them to actual vector paths in your SVG editor and check the result. Use a raster source instead if the appearance depends on visual effects.</p>
+      <h2>When to use SVG instead of PNG</h2>
+      <p>For an open line drawing, SVG can preserve the actual line as one centerline. Raster contour mode traces boundaries, which can produce two outlines around a thick line. For photographs and shaded bitmap artwork, the raster modes are a better fit.</p>
+      <p>SVG files are limited to 5 MiB, with additional limits on geometry complexity. Simplify or split a very detailed drawing if it exceeds those limits.</p>
+      <h2>Before exporting</h2>
+      <p class="guide-warning">Generated G-code must be inspected and your machine configuration verified before use. Toolpath preview and preflight do not guarantee real-machine safety. Never run unreviewed output on a machine.</p>
+      <p>Image to G-code requires no account, is open source under the <a href="https://github.com/wxu2206/image-to-gcode/blob/main/LICENSE">MIT license</a>, and processes source files locally in your browser. The converter is in beta.</p>
+      <h2>Related guides</h2>
+      <ul>
+        <li><a href="/png-to-gcode/">Convert PNG, JPEG or WebP to G-code</a></li>
+        <li><a href="/text-to-gcode/">Convert text, DOCX or PDF to G-code</a></li>
+      </ul>
+      <p><a class="guide-action" href="/">Open Image to G-code</a> · <a href="https://github.com/wxu2206/image-to-gcode">Project documentation on GitHub</a></p>
+    </main>
+  </body>
+</html>
