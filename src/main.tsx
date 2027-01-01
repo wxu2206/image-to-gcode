@@ -35,6 +35,7 @@ import { buildVectorPreviewPath } from './vector/preview';
 import { validateDocumentFile } from './text/import';
 import { defaultTextLayout, type TextLayoutSettings, type TextPageInfo, type TextSource } from './text/types';
 import { fromMillimetres } from './core/units';
+import posthog from './posthog';
 import './style.css';
 
 const builtInProfileIds = new Set(builtInProfiles.map((profile) => profile.id));
@@ -53,13 +54,15 @@ const downloadGcodeDocument = (code: string, filename: string) => {
     link.href = url;
     link.download = filename;
     link.click();
+    posthog.capture('gcode_downloaded', { characters: code.length });
+    posthog.logger.info('gcode download started', { characters: code.length });
   } finally {
     window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
   }
 };
 const copyGcodeDocument = (code: string) => {
   if (!navigator.clipboard?.writeText) return Promise.reject(new Error('Clipboard API unavailable.'));
-  return navigator.clipboard.writeText(code);
+  return navigator.clipboard.writeText(code).then(() => { posthog.capture('gcode_copied', { characters: code.length }); posthog.logger.info('gcode copied to clipboard', { characters: code.length }); });
 };
 type RuntimeTimings = WorkerTimings & { transferMs: number; previewPreparationMs: number | null; previewSegments: number; previewMs: number | null };
 type JobSummary = { id: number; key: string; warnings: string[] };
@@ -729,6 +732,7 @@ export function App() {
         });
         if (uploadId !== uploadRequestRef.current) return;
         commitReplacement();
+        posthog.capture('source_imported', { source_kind: kind, workflow: 'document', conversion_mode: 'text', source_pages: extracted.sourcePages });
         nameRef.current = file.name; setName(file.name); setTextDraft(extracted.text); setTextContent(extracted.text);
         setDocumentSourcePages(extracted.sourcePages); setDocumentWarnings(extracted.warnings); setTextPage(0); setTextPageInfo(null);
         setImage({ naturalWidth: textLayout.pageWidthMm, naturalHeight: textLayout.pageHeightMm }); setPreviewMode('toolpath'); setZoom(1); setPan({ x: 0, y: 0 });
@@ -741,6 +745,8 @@ export function App() {
         const documentValue = parseSvgText(source);
         const dimensions = { naturalWidth: documentValue.width, naturalHeight: documentValue.height };
         commitReplacement();
+        posthog.capture('source_imported', { source_kind: 'svg', workflow: 'artwork', conversion_mode: 'vector' });
+        posthog.logger.info('source imported', { source_kind: 'svg', workflow: 'artwork' });
         nameRef.current = file.name;
         setImage(dimensions); setVectorDocument(documentValue); setMode('vector'); setName(file.name); setPreviewMode('original'); setZoom(1); setPan({ x: 0, y: 0 });
         setSourceRevision((current) => current + 1);
@@ -756,6 +762,7 @@ export function App() {
       try { pixels = readImagePixels(decoded); }
       finally { decoded.removeAttribute('src'); }
       commitReplacement();
+      posthog.capture('source_imported', { source_kind: 'raster', workflow: 'artwork', conversion_mode: lastRasterModeRef.current });
       nameRef.current = file.name;
       setImage(dimensions); setSourcePixels(pixels); setMode(lastRasterModeRef.current); setName(file.name); setZoom(1); setPan({ x: 0, y: 0 });
       setSourceRevision((current) => current + 1);
@@ -769,6 +776,7 @@ export function App() {
     }
   };
   const selectWorkflow = (workflow: 'artwork' | 'document') => {
+    posthog.capture('workflow_selected', { workflow });
     resetPlayback();
     uploadRequestRef.current += 1; jobRef.current += 1; workerRef.current?.terminate(); documentRejectRef.current?.(); documentRejectRef.current = null; documentWorkerRef.current?.terminate();
     setImage(null); setSourcePixels(null); setVectorDocument(null); setProcessedPreview(null); setJobResult(null); setPreviewMoves(null); setPreviewTiming(null); setGcode(null); setGcodeState('idle'); setStats(null); setTimings(null); setWorkerError(null); setTextPageInfo(null);
@@ -824,6 +832,7 @@ export function App() {
   });
   const duplicateProfile = () => {
     const custom = { ...profile, id: crypto.randomUUID(), name: `Custom ${profile.name}` };
+    posthog.capture('machine_profile_duplicated', { profile_kind: profile.kind });
     setProfiles((current) => {
       const next = [...current, custom];
       saveCustomProfiles(next);
@@ -942,6 +951,7 @@ export function App() {
   };
   const openPreflight = (action: PreflightExportAction) => {
     reviewReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    posthog.capture('preflight_opened', { export_action: action, preflight_status: preflight.status, warning_count: preflight.warningCount, blocking_count: preflight.blockingCount });
     setReviewAction(action);
     setReviewKey(outputKey);
     setReviewOpen(true);
@@ -981,7 +991,7 @@ export function App() {
   const timingTitle = currentTimings && `${documentMode ? `Text ${currentTimings.sourceSegmentCount.toLocaleString()} strokes · ${currentTimings.flattenedPointCount.toLocaleString()} points` : vectorDocument ? `SVG ${currentTimings.sourceSegmentCount.toLocaleString()} segments · flattened ${currentTimings.flattenedPointCount.toLocaleString()} points` : `Image ${currentTimings.imageMs.toFixed(0)}ms · machine resolution ${currentTimings.reductionMs.toFixed(0)}ms`} · extraction ${currentTimings.extractionMs.toFixed(0)}ms · ordering ${currentTimings.orderingMs.toFixed(0)}ms · movements ${currentTimings.movementMs.toFixed(0)}ms · G-code ${currentTimings.gcodeMs.toFixed(0)}ms · stats ${currentTimings.statisticsMs.toFixed(0)}ms · transfer ${currentTimings.transferMs.toFixed(0)}ms${currentTimings.previewPreparationMs === null ? '' : ` · preview prep ${currentTimings.previewPreparationMs.toFixed(0)}ms`}${currentTimings.previewMs === null ? '' : ` · preview render ${currentTimings.previewMs.toFixed(0)}ms`}`;
 
   return <div className="app">
-    <header><div className="brand"><Settings2 size={20} /> image<span>→</span>gcode <small>LOCAL CAM</small></div><div className="toolbar"><ImageInput variant="toolbar" sourceType={documentMode ? 'document' : 'artwork'} onFile={upload} /><span className={`preflight-compact ${image ? preflight.status : ''}`} role="status">{!image ? 'Preflight waiting' : preflight.status === 'passed' ? '✓ Preflight passed' : preflight.status === 'warnings' ? `⚠ ${preflight.warningCount} warning${preflight.warningCount === 1 ? '' : 's'}` : `✕ ${preflight.blockingCount} blocking`}</span><button className="header-export" disabled={!image || placementPending} title={placementPending ? 'Waiting for placement update' : preflight.status === 'blocked' ? 'Review blocking preflight issues' : undefined} onClick={() => openPreflight('download')}><Download size={16} /> {documentMode ? `Download page ${textPage + 1}` : 'Download G-code'}</button></div></header>
+    <header><div className="brand"><Settings2 size={20} /> image<span>→</span>gcode <small>LOCAL CAM</small></div><div className="toolbar"><a className="guide-link" href="#about-converter">Guides</a><ImageInput variant="toolbar" sourceType={documentMode ? 'document' : 'artwork'} onFile={upload} /><span className={`preflight-compact ${image ? preflight.status : ''}`} role="status">{!image ? 'Preflight waiting' : preflight.status === 'passed' ? '✓ Preflight passed' : preflight.status === 'warnings' ? `⚠ ${preflight.warningCount} warning${preflight.warningCount === 1 ? '' : 's'}` : `✕ ${preflight.blockingCount} blocking`}</span><button className="header-export" disabled={!image || placementPending} title={placementPending ? 'Waiting for placement update' : preflight.status === 'blocked' ? 'Review blocking preflight issues' : undefined} onClick={() => openPreflight('download')}><Download size={16} /> {documentMode ? `Download page ${textPage + 1}` : 'Download G-code'}</button></div></header>
     <main className="layout">
       <aside className="sidebar">
         <h2>Job setup</h2>

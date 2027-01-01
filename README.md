@@ -75,3 +75,15 @@ Bug reports, feature requests, and code contributions are welcome. See CONTRIBUT
 ## Optional Sentry error reporting
 
 Error reporting is off by default. For an authorized production build, provide the public project DSN as `VITE_SENTRY_DSN` and optionally the Git commit SHA as `VITE_SENTRY_RELEASE`. No authentication token belongs in a Vite environment variable. The CSP permits only the provisioned Sentry ingestion host. The SDK sends a fixed exception description and same-origin application bundle stack positions; it does not send uploads, document text, filenames, input values, request data, cookies, breadcrumbs, recordings, logs, metrics, or traces. No source maps are uploaded. A production build with a configured DSN must be verified using a controlled staging exception and the outgoing event before approving rollout.
+
+## Public conversion guides and SEO
+
+The converter remains at the root URL. Its introductory content and links are static HTML placed after the application, and each guide is a standalone page in `public/`:
+
+- `/svg-to-gcode/`
+- `/png-to-gcode/`
+- `/text-to-gcode/`
+
+The guides work without JavaScript; Vite copies them and their shared stylesheet to the production output. Keep their canonical URLs, homepage links, and `public/sitemap.xml` in sync when adding or renaming pages. The site's canonical origin is `https://imagetogcode.ca`. No analytics or search-engine tracking code is needed for these pages.
+
+The vector and raster guides provide original lightweight example inputs in `public/examples/`: a 100 × 70 mm SVG canvas containing six stroked shapes and a 640 × 448 pixel grayscale PNG containing shapes and four tonal swatches. The examples and the text guide's copyable sample are distributed under the included MIT notice. They are intended for preview and export testing only; they are not calibration patterns or ready-to-run machine jobs.
