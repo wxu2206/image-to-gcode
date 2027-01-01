@@ -74,12 +74,12 @@ Bug reports, feature requests, and code contributions are welcome. See CONTRIBUT
 
 ## Public conversion guides and SEO
 
-The converter remains at the root URL. Its introductory content and links are static HTML placed after the application, and each guide is a standalone page in `public/`:
+The converter remains at the root URL. Its introductory content and links are static HTML placed after the application, and each guide is a standalone HTML entry point:
 
 - `/svg-to-gcode/`
 - `/png-to-gcode/`
 - `/text-to-gcode/`
 
-The guides work without JavaScript; Vite copies them and their shared stylesheet to the production output. Keep their canonical URLs, homepage links, and `public/sitemap.xml` in sync when adding or renaming pages. The site's canonical origin is `https://imagetogcode.ca`. No analytics or search-engine tracking code is needed for these pages.
+The guides work without JavaScript; Vite builds them at their existing URLs alongside the converter. The only guide script is an optional pageview-only PostHog module, enabled when both `VITE_POSTHOG_PROJECT_TOKEN` and `VITE_POSTHOG_HOST` are configured at build time. It uses the same project as the converter for referral and session attribution, without click autocapture, replay, or exception tracking on the guides. Keep canonical URLs, homepage links, Vite HTML inputs, and `public/sitemap.xml` in sync when adding or renaming pages. The site's canonical origin is `https://imagetogcode.ca`.
 
 The vector and raster guides provide original lightweight example inputs in `public/examples/`: a 100 × 70 mm SVG canvas containing six stroked shapes and a 640 × 448 pixel grayscale PNG containing shapes and four tonal swatches. The examples and the text guide's copyable sample are distributed under the included MIT notice. They are intended for preview and export testing only; they are not calibration patterns or ready-to-run machine jobs.
