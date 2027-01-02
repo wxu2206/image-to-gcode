@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampZoom, fitViewport, zoomAtCursor } from './viewport';
+import { clampZoom, containedCanvasPoint, fitViewport, zoomAtCursor } from './viewport';
 
 describe('preview viewport math', () => {
   it('keeps the cursor world coordinate fixed while zooming', () => {
@@ -12,6 +12,13 @@ describe('preview viewport math', () => {
     const scale = base * next.zoom;
     const after = { x: (cursor.x - ((canvas.width - work.width * scale) / 2 + next.pan.x)) / scale, y: (cursor.y - ((canvas.height - work.height * scale) / 2 + next.pan.y)) / scale };
     expect(after.x).toBeCloseTo(before.x); expect(after.y).toBeCloseTo(before.y);
+  });
+  it('maps pointer coordinates through a letterboxed preview at a reduced CSS size', () => {
+    const canvas = { width: 1100, height: 700 };
+    const rect = { left: 10, top: 20, width: 350, height: 140 };
+    expect(containedCanvasPoint({ x: 75, y: 20 }, rect, canvas)).toEqual({ x: 0, y: 0 });
+    expect(containedCanvasPoint({ x: 185, y: 90 }, rect, canvas)).toEqual({ x: 550, y: 350 });
+    expect(containedCanvasPoint({ x: 185, y: 90 }, { ...rect, width: 0 }, canvas)).toBeNull();
   });
   it('clamps zoom and fits bounds inside the viewport', () => {
     expect(clampZoom(-2)).toBe(.1); expect(clampZoom(200)).toBe(20);

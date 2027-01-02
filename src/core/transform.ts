@@ -57,9 +57,15 @@ export function transformedBounds(settings: Settings): Bounds {
   return { minX, maxX, minY, maxY };
 }
 
+export function centreOnBounds(settings: Pick<Settings, 'offsetX' | 'offsetY'>, drawing: Bounds, target: Bounds) {
+  return {
+    offsetX: settings.offsetX + ((target.minX + target.maxX) - (drawing.minX + drawing.maxX)) / 2,
+    offsetY: settings.offsetY + ((target.minY + target.maxY) - (drawing.minY + drawing.maxY)) / 2,
+  };
+}
+
 export function centerTransform(settings: Settings): Pick<Settings, 'offsetX' | 'offsetY'> {
-  const bounds = transformedBounds(settings);
-  return { offsetX: settings.offsetX + settings.workWidth / 2 - (bounds.minX + bounds.maxX) / 2, offsetY: settings.offsetY + settings.workHeight / 2 - (bounds.minY + bounds.maxY) / 2 };
+  return centreOnBounds(settings, transformedBounds(settings), { minX: 0, maxX: settings.workWidth, minY: 0, maxY: settings.workHeight });
 }
 
 export function fitTransformToWorkArea(settings: Settings, aspectRatio: number, margin = .015): Pick<Settings, 'outputWidth' | 'outputHeight' | 'offsetX' | 'offsetY'> {
