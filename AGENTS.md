@@ -40,3 +40,9 @@ Implemented document support is plain-text DOCX and common text-PDF extraction, 
 - Documentation-only changes do not require rerunning application checks.
 - Do not commit, push, or deploy unless explicitly requested.
 - Report what changed, verification results, necessary dependency additions, and remaining limitations.
+
+### Code review
+
+- Flag any change that can produce stale, mismatched or unsafe G-code: preview and export must share the same current canonical movements, physical units, transforms, machine bounds, pen/laser state and feed rates. A failing preflight or pending source/placement edit must prevent export, not just display a warning.
+- Flag changes that weaken the local-first upload/privacy boundary, including network transmission of input data, unbounded decoding/parsing, SVG script/external reference handling or retention of temporary file data. Require tests for the relevant malformed and oversized input paths.
+- For geometry, import, worker, or UI/export changes require regression coverage on the affected entry point; report inaccessible controls, mobile overflow that prevents usage, or broken keyboard navigation. Check actual behaviour rather than prescribing style preferences.
