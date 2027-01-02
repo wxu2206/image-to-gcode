@@ -25,9 +25,11 @@ function storedZip(name: string, content: string): Uint8Array {
   return bytes;
 }
 
-function plainPdf(text: string): Uint8Array {
+function plainPdf(text: string, content?: string): Uint8Array {
   const escaped = text.replace(/([()\\])/g, '\\$1');
-  return new TextEncoder().encode(`%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 99 >>\nstream\nBT /F1 12 Tf 10 100 Td (${escaped}) Tj ET\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n%%EOF`);
+  const stream = content ?? `BT /F1 12 Tf 10 100 Td (${escaped}) Tj ET`;
+  const encoder = new TextEncoder();
+  return encoder.encode(`%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length ${encoder.encode(stream).length} >>\nstream\n${stream}\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n%%EOF`);
 }
 
 describe('local document extraction', () => {
@@ -56,7 +58,7 @@ describe('local document extraction', () => {
     await expect(extractPdf(new TextEncoder().encode(pdf))).rejects.toThrow(/font references.*safe processing limit/i);
   });
 
-  it.each(['<FFFF> <0000> <0041>', `<${'F'.repeat(300)}> <0000> <0041>`])('rejects invalid Unicode ranges without reducing the work budget: %s', async (range) => {
+  it.each(['<FFFF> <0000> <0041>', '<41> <42> <FFFF>', `<${'F'.repeat(300)}> <0000> <0041>`])('rejects invalid Unicode ranges without reducing the work budget: %s', async (range) => {
     const pdf = new TextDecoder().decode(plainPdf('A')).replace('/BaseFont /Helvetica', '/BaseFont /Helvetica /ToUnicode 6 0 R')
       + `\n6 0 obj\n<<>>\nstream\n1 beginbfrange\n${range}\nendbfrange\nendstream\nendobj\n`;
     await expect(extractPdf(new TextEncoder().encode(pdf))).rejects.toThrow(/invalid range/i);
@@ -114,16 +116,46 @@ describe('local document extraction', () => {
     expect(result.text).toBe('Safe ipt>text');
   });
 
+  it('keeps text before and after nested DOCX paragraphs and decodes entities once', async () => {
+    const xml = '<w:document xmlns:w="x"><w:body><w:p><w:t>Before</w:t><w:txbxContent><w:p><w:t>&#x26;lt; &#x110000; &#xD800;</w:t></w:p></w:txbxContent><w:t>After</w:t></w:p><w:p><w:t>Next</w:t></w:p></w:body></w:document>';
+    expect((await extractDocx(storedZip('word/document.xml', xml))).text).toBe('Before\n&lt; � �\nAfter\nNext');
+  });
+
   it('extracts text from a basic text PDF and rejects scanned/empty PDFs explicitly', async () => {
     const result = await extractPdf(plainPdf('Selectable text'));
     expect(result.text).toBe('Selectable text');
     await expect(extractPdf(plainPdf(''))).rejects.toThrow(/Scanned PDFs require OCR/i);
   });
 
+  it('uses both direct and forward-referenced stream lengths to preserve literal PDF markers', async () => {
+    const text = 'Before\nendstream\nendobj\n9 0 obj\nAfter';
+    const pdf = plainPdf(text);
+    expect((await extractPdf(pdf)).text).toBe(text);
+    const indirect = new TextDecoder().decode(pdf).replace(/\/Length (\d+)/, '/Length 7 0 R')
+      .replace('%%EOF', `7 0 obj\n${new TextDecoder().decode(pdf).match(/\/Length (\d+)/)?.[1]}\nendobj\n%%EOF`);
+    expect((await extractPdf(new TextEncoder().encode(indirect))).text).toBe(text);
+  });
+
+  it('decodes chained ASCII85 and Flate filters in declared order', async () => {
+    // ASCII85 encoding of a zlib-compressed "BT (Chain) Tj ET" content stream.
+    const stream = "Garg^;:':-8Bf<,<!^TDE\")gJ-.E'L~>";
+    const pdf = new TextDecoder().decode(plainPdf('', stream)).replace('/Length', '/Filter [/ASCII85Decode /FlateDecode] /Length');
+    expect((await extractPdf(new TextEncoder().encode(pdf))).text).toBe('Chain');
+  });
+
+  it('keeps every string in a large TJ array and rejects malformed hexadecimal strings', async () => {
+    const text = 'a'.repeat(20_000);
+    expect((await extractPdf(plainPdf('', `BT [${'(a) 0 '.repeat(text.length)}] TJ ET`))).text).toBe(text);
+    expect(() => tokenizePdfContent('BT <4G> Tj ET')).toThrow(/invalid hexadecimal string/i);
+    expect(() => tokenizePdfContent('/Span << /ActualText <4> >> BDC')).not.toThrow();
+  });
+
   it('keeps adjacent bfchar mappings separate from bfrange records', async () => {
     const pdf = new TextDecoder().decode(plainPdf('AB')).replace('/BaseFont /Helvetica', '/BaseFont /Helvetica /ToUnicode 6 0 R')
       + '\n6 0 obj\n<<>>\nstream\n2 beginbfchar\n<41> <0058>\n<42> <0059>\nendbfchar\nendstream\nendobj\n';
     expect((await extractPdf(new TextEncoder().encode(pdf))).text).toBe('XY');
+    const indirect = pdf.replace('/Font << /F1 5 0 R >>', '/Font 7 0 R') + '\n7 0 obj\n<< /F1 5 0 R >>\nendobj\n';
+    expect((await extractPdf(new TextEncoder().encode(indirect))).text).toBe('XY');
   });
 
   it('rejects Unicode-map output expansion at the character budget', async () => {
