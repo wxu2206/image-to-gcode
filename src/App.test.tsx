@@ -241,8 +241,8 @@ describe('Preview gestures and playback layout', () => {
   it('intercepts wheel gestures only over the preview and zooms in both directions', async () => {
     const { container } = render(<App />);
     choose(new File(['test'], 'photo.png', { type: 'image/png' }));
-    await screen.findByRole('img', { name: /preview.*viewport buttons/i });
-    // Keep the worker's automatic toolpath fit from changing the zoom during this test.
+    await screen.findByText('G-code for this job is ready to generate on demand.');
+    // Paper placement fits the viewport when the worker first returns a toolpath.
     fireEvent.click(screen.getByRole('button', { name: 'Original' }));
     const canvas = screen.getByRole('img', { name: /original preview/i });
     vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 30, 600, 400));

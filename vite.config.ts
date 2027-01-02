@@ -6,10 +6,13 @@ export default defineConfig({
   build: {
     rollupOptions: {
       input: [
-        './index.html',
-        './privacy/index.html',
-        './terms/index.html',
-        './license/index.html',
+        'index.html',
+        'png-to-gcode/index.html',
+        'svg-to-gcode/index.html',
+        'text-to-gcode/index.html',
+        'privacy/index.html',
+        'terms/index.html',
+        'license/index.html',
       ],
     },
   },

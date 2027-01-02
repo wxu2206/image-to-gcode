@@ -112,6 +112,13 @@ describe('PostHog consent lifecycle', () => {
     expect(sdk.init).not.toHaveBeenCalled();
   });
 
+  it('does not initialize in test mode even with accepted consent', async () => {
+    vi.stubEnv('MODE', 'test');
+    const { applyAnalyticsConsent, saveAnalyticsConsent } = await import('./posthog');
+    await applyAnalyticsConsent(saveAnalyticsConsent('accepted'));
+    expect(sdk.init).not.toHaveBeenCalled();
+  });
+
   it.each(['VITE_POSTHOG_PROJECT_TOKEN', 'VITE_POSTHOG_HOST'])('allows production use without %s', async (name) => {
     vi.stubEnv(name, '');
     const { default: analytics, applyAnalyticsConsent, saveAnalyticsConsent } = await import('./posthog');

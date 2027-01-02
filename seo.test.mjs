@@ -18,7 +18,7 @@ const examples = ['/examples/curves-and-lines.svg', '/examples/shapes-and-tones.
 const read = (file) => readFileSync(file, 'utf8');
 const parseHtml = (source) => new DOMParser().parseFromString(source, 'text/html');
 const pages = routes.map((route) => {
-  const file = route === '/' ? 'index.html' : `public${route}index.html`;
+  const file = route === '/' ? 'index.html' : `${route.slice(1)}index.html`;
   return { route, doc: parseHtml(read(file)) };
 });
 
@@ -73,9 +73,13 @@ describe('Public SEO documents', () => {
     }
   });
 
-  it('ships useful standalone guides with working internal links and no executable scripts', () => {
+  it('ships useful standalone guides with working internal links and only the shared analytics module', () => {
     for (const { route, doc } of pages.slice(1)) {
-      expect(doc.querySelectorAll('script')).toHaveLength(0);
+      const scripts = doc.querySelectorAll('script');
+      expect(scripts).toHaveLength(1);
+      expect(scripts[0].getAttribute('type')).toBe('module');
+      expect(scripts[0].getAttribute('src')).toBe('/src/guide-analytics.ts');
+      expect(scripts[0].textContent.trim()).toBe('');
       expect(doc.querySelector('main')?.textContent?.length).toBeGreaterThan(1000);
       expect(doc.querySelector('main a[href="/"]')).not.toBeNull();
       expect(doc.querySelector('main')?.textContent).toContain('Never run unreviewed output');
