@@ -101,6 +101,9 @@ async function checkWorkspace() {
   const svg = fileURLToPath(new URL('../public/examples/curves-and-lines.svg', import.meta.url));
   await call('DOM.setFileInputFiles', { nodeId, files: [svg] });
   await waitFor("document.querySelector('.file-meta')?.textContent.includes('curves-and-lines.svg')");
+  // Wait for the worker to finish and the initial paper fit to settle before measuring zoom.
+  await waitFor("document.querySelector('.gcode-empty button:not([disabled])')");
+  await click('button[aria-label="Fit current preview"]');
   const zoom = () => evaluate("parseInt(document.querySelector('.zoom-readout').textContent, 10)");
   const center = await evaluate("(() => { const r = document.querySelector('.canvas-wrap').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");
   const wheel = (point, deltaY) => call('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaY, deltaX: 0 });
