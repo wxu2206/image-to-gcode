@@ -522,9 +522,9 @@ export function App() {
     const height = element.height;
     const palette = getComputedStyle(document.documentElement);
     const color = (name: string, fallback: string) => palette.getPropertyValue(name).trim() || fallback;
-    const canvasBg = color('--canvas-bg', '#101318');
-    const workInk = color('--accent', '#39d98a');
-    const noteInk = color('--muted', '#8795a8');
+    const canvasBg = color('--canvas-bg', '#111');
+    const workInk = color('--accent', '#f2f2f2');
+    const noteInk = color('--muted', '#b6b6b6');
     const warningInk = color('--warning', '#ffbd59');
     if (!validWorkArea) {
       context.fillStyle = canvasBg;
@@ -538,12 +538,12 @@ export function App() {
     const clear = () => {
       context.setTransform(1, 0, 0, 1, 0, 0);
       context.fillStyle = canvasBg; context.fillRect(0, 0, width, height);
-      context.fillStyle = color('--canvas-area', '#151d25'); context.fillRect(originX, originY, settings.workWidth * scale, settings.workHeight * scale);
-      drawPaper(context, areas, screen, scale, theme);
+      context.fillStyle = color('--canvas-area', '#1d1d1d'); context.fillRect(originX, originY, settings.workWidth * scale, settings.workHeight * scale);
+      drawPaper(context, areas, screen, scale, color);
     };
     const foreground = () => {
       context.setTransform(1, 0, 0, 1, 0, 0);
-      context.strokeStyle = color('--border-control', '#768492'); context.lineWidth = 1.5; context.strokeRect(originX, originY, settings.workWidth * scale, settings.workHeight * scale);
+      context.strokeStyle = color('--border-control', '#737373'); context.lineWidth = 1.5; context.strokeRect(originX, originY, settings.workWidth * scale, settings.workHeight * scale);
       context.fillStyle = noteInk; context.font = '11px monospace'; context.fillText('WORK AREA', originX + 6, originY + 14);
       const markerX = originX;
       const markerY = originY + settings.workHeight * scale;
@@ -614,7 +614,7 @@ export function App() {
         topLeft.x,
         topLeft.y,
       );
-      context.strokeStyle = color('--text', '#c7d2df'); context.globalAlpha = .92;
+      context.strokeStyle = color('--text', '#f2f2f2'); context.globalAlpha = .92;
       context.lineWidth = 1.2 / Math.max(0.0001, (xScale + yScale) / 2);
       context.stroke(cached.path);
       context.restore(); context.globalAlpha = 1;
@@ -725,7 +725,7 @@ export function App() {
     const context = element.getContext('2d');
     if (!context) { playbackDrawRef.current = () => {}; return; }
     const computed = getComputedStyle(document.documentElement);
-    const workColor = computed.getPropertyValue('--accent').trim() || '#39d98a';
+    const workColor = computed.getPropertyValue('--accent').trim() || '#f2f2f2';
     const travelColor = computed.getPropertyValue('--warning').trim() || '#ffbd59';
     const draw = (minutes: number) => {
       context.clearRect(0, 0, element.width, element.height);

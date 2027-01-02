@@ -87,6 +87,53 @@ async function checkWorkspace() {
 
   const viewport = (width, height) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   const click = (selector) => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
+  async function pointerClick(selector) {
+    const point = await evaluate(`(() => {
+      const button = document.querySelector(${JSON.stringify(selector)});
+      const rect = button.getBoundingClientRect();
+      const x = rect.x + rect.width / 2;
+      const y = rect.y + rect.height / 2;
+      if (!button.contains(document.elementFromPoint(x, y))) throw new Error('Control is covered');
+      return { x, y };
+    })()`);
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await call('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+    }
+  }
+  async function arrowDown(selector) {
+    await evaluate('document.querySelector(' + JSON.stringify(selector) + ').focus()');
+    for (const type of ['rawKeyDown', 'keyUp']) {
+      await call('Input.dispatchKeyEvent', { type, key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
+    }
+  }
+  async function checkDropdownContrast() {
+    const results = await evaluate(`Array.from(document.querySelectorAll('select'), (select) => {
+      const luminance = (color) => color.match(/\\d+/g).slice(0, 3).reduce((sum, channel, index) => {
+        const value = Number(channel) / 255;
+        const linear = value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
+        return sum + linear * [.2126, .7152, .0722][index];
+      }, 0);
+      const contrast = (a, b) => {
+        const values = [luminance(a), luminance(b)];
+        return (Math.max(...values) + .05) / (Math.min(...values) + .05);
+      };
+      const field = getComputedStyle(select);
+      const option = getComputedStyle(select.options[0]);
+      return {
+        name: select.getAttribute('aria-label') || select.labels[0]?.firstChild.textContent,
+        value: contrast(field.color, field.backgroundColor),
+        border: contrast(field.borderTopColor, field.backgroundColor),
+        option: contrast(option.color, option.backgroundColor),
+      };
+    })`);
+    assert.ok(results.length > 1, 'Workspace dropdowns are missing');
+    for (const { name, value, border, option } of results) {
+      assert.ok(value >= 4.5, name + ' selected value contrast is too low');
+      assert.ok(border >= 3, name + ' border contrast is too low');
+      assert.ok(option >= 4.5, name + ' option contrast is too low');
+    }
+  }
+  const consentKey = JSON.stringify('image-to-gcode.analytics-consent.v1');
 
   await viewport(1440, 900);
   await call('Page.navigate', { url: base.href });
@@ -103,9 +150,18 @@ async function checkWorkspace() {
     assert.equal(layout.atBottom, true, 'The legal footer is not at the bottom at ' + width);
   }
 
+  await viewport(390, 844);
+  await pointerClick('.consent-actions button:last-child');
+  await waitFor("!document.querySelector('#consent-heading') && document.activeElement.matches('.cookie-preferences')");
+  assert.equal(await evaluate('localStorage.getItem(' + consentKey + ')'), 'accepted');
+  assert.equal(await evaluate("document.querySelector('.cookie-dock [role=status]').textContent"), 'Analytics allowed');
+  await pointerClick('.cookie-preferences');
+  await waitFor("document.querySelector('.consent-status')?.textContent === 'Analytics allowed'");
+  await pointerClick('.consent-actions button:first-child');
+  await waitFor("!document.querySelector('#consent-heading') && document.activeElement.matches('.cookie-preferences')");
+  assert.equal(await evaluate('localStorage.getItem(' + consentKey + ')'), 'rejected');
   await viewport(1440, 900);
-  await evaluate("[...document.querySelectorAll('.consent-actions button')].find(button => button.textContent === 'Reject optional analytics').click()");
-  await waitFor("!document.querySelector('#consent-heading')");
+  await checkDropdownContrast();
   await call('Page.reload');
   await waitFor("document.querySelector('.site-footer')");
   assert.equal(await evaluate("document.querySelector('#consent-heading') === null"), true);
@@ -136,7 +192,9 @@ async function checkWorkspace() {
     await click('.site-footer a[href="' + route + '"]');
     await waitFor('document.querySelector("main h1")?.textContent === ' + JSON.stringify(heading));
     assert.equal(await evaluate('location.pathname'), route);
+    const loadedAt = await evaluate('performance.timeOrigin');
     await call('Page.reload');
+    await waitFor('performance.timeOrigin !== ' + loadedAt);
     await waitFor('document.querySelector("main h1")?.textContent === ' + JSON.stringify(heading));
     if (route === '/license/') {
       assert.equal(await evaluate('document.querySelector("pre").textContent'), await readFile(new URL('../LICENSE', import.meta.url), 'utf8'));
@@ -199,10 +257,19 @@ async function checkWorkspace() {
   await click('.hero .start-link');
   await waitFor("location.pathname === '/workspace/' && document.querySelector('.editor-header')");
   assert.equal(await evaluate('document.documentElement.dataset.theme'), activeTheme, 'Theme survives navigation');
-  await evaluate("(() => { const select = document.querySelector('select[aria-label=\"Source workflow\"]'); select.value = 'document'; select.dispatchEvent(new Event('change', { bubbles: true })); })()");
+  await checkDropdownContrast();
+  await arrowDown('select[aria-label="Source workflow"]');
   await waitFor("document.querySelector('input[aria-label=\"Choose DOCX or PDF\"]')");
+  // Use a work area tall enough for the imported document's default A4 writing frame.
+  await evaluate(`(() => {
+    const height = Array.from(document.querySelectorAll('.machine-controls label')).find((label) => label.firstChild.textContent === 'Work area height');
+    height.querySelector('input').select();
+  })()`);
+  await call('Input.insertText', { text: '300' });
+  await waitFor("JSON.parse(localStorage.getItem('i2g-settings')).workHeight === 300");
   await upload('input[aria-label="Choose DOCX or PDF"]', fileURLToPath(new URL('../public/examples/plot-notes.docx', import.meta.url)));
   await waitFor("document.querySelector('textarea[placeholder^=\"Type text here\"]')?.value.includes('WORKSHOP NOTES')");
+  await waitFor("document.querySelector('.progress-copy span')?.textContent === 'Ready'");
   await waitFor("document.querySelector('.gcode-empty button:not([disabled])')");
   await click('.gcode-empty button');
   await waitFor("document.querySelector('pre[aria-label=\"G-code search results\"]')?.textContent.includes('; mode: text')");

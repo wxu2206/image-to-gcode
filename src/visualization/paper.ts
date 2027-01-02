@@ -6,7 +6,7 @@ export function drawPaper(
   areas: { sheet: Bounds | null; inner: Bounds | null; drawable: Bounds | null },
   screen: (point: Point) => Point,
   scale: number,
-  theme: 'light' | 'dark' = 'dark',
+  color: (name: string, fallback: string) => string,
 ) {
   function rect(bounds: Bounds, stroke: string, fill?: string, dash: number[] = []) {
     const corner = screen({ x: bounds.minX, y: bounds.maxY });
@@ -22,9 +22,9 @@ export function drawPaper(
   }
   context.save();
   context.lineWidth = 1.5;
-  if (areas.sheet) rect(areas.sheet, theme === 'light' ? '#6d897a' : '#7c9d8d', theme === 'light' ? '#f8fcf8' : '#263a30');
-  if (areas.drawable) rect(areas.drawable, theme === 'light' ? '#589680' : '#7bc9aa', theme === 'light' ? '#e1f2e9' : '#213e33');
-  if (areas.inner) rect(areas.inner, theme === 'light' ? '#527565' : '#a6c4b6', undefined, [5, 4]);
+  if (areas.sheet) rect(areas.sheet, color('--paper-edge', '#929292'), color('--paper-fill', '#303030'));
+  if (areas.drawable) rect(areas.drawable, color('--paper-drawable-edge', '#b6b6b6'), color('--paper-drawable-fill', '#212121'));
+  if (areas.inner) rect(areas.inner, color('--paper-margin', '#d3d3d3'), undefined, [5, 4]);
   context.restore();
 }
 

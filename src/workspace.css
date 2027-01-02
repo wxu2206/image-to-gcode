@@ -15,7 +15,7 @@
 .rail-head, .settings-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 12px; }
 .rail-head button, .settings-head button, .rail-formats button { padding: 5px; display: inline-flex; align-items: center; justify-content: center; }
 .rail-head strong { font-size: .86rem; color: var(--muted); }
-.rail-workflow select { padding-inline: 5px; }
+.rail-workflow select { padding-inline-start: 7px; }
 .rail-workflow label { text-transform: none; }
 .work-rail .rail-link { display: flex; align-items: center; gap: 8px; width: 100%; margin-block: 3px; padding: 6px 4px; border-color: transparent; background: transparent; text-align: left; }
 .rail-link span { overflow-wrap: anywhere; }

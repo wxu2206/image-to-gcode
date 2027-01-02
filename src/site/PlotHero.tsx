@@ -68,6 +68,9 @@ export function PlotHero() {
     let visible = false;
     let offsetX = 0;
     let offsetY = 0;
+    let aimX = 0;
+    let aimY = 0;
+    let previousFrame = 0;
     let revealedAt: number | null = null;
 
     function draw(now: number) {
@@ -85,17 +88,30 @@ export function PlotHero() {
       }
       gl.viewport(0, 0, pixelsWide, pixelsHigh);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.uniform2f(tilt, motion.matches ? 0 : offsetX, motion.matches ? 0 : offsetY);
+      const reducedMotion = motion.matches;
+      const seconds = Math.min(now - previousFrame, 32) / 1000;
+      previousFrame = now;
+      const follow = 1 - Math.exp(-18 * seconds);
+      const targetX = reducedMotion ? 0 : aimX;
+      const targetY = reducedMotion ? 0 : aimY;
+      const shiftX = targetX - offsetX;
+      const shiftY = targetY - offsetY;
+      const tilting = !reducedMotion && Math.hypot(shiftX, shiftY) > .0005;
+      offsetX = tilting ? offsetX + shiftX * follow : targetX;
+      offsetY = tilting ? offsetY + shiftY * follow : targetY;
+      gl.uniform2f(tilt, offsetX, offsetY);
       gl.uniform1f(aspect, width / height);
-      const dark = document.documentElement.dataset.theme === 'dark';
+      const shade = document.documentElement.dataset.theme === 'dark' ? .95 : .09;
       revealedAt ??= now;
-      const shown = motion.matches ? rows : Math.min(rows, Math.ceil(4 + rows * (now - revealedAt) / 720));
-      for (let row = 0; row < shown; row += 1) {
-        gl.uniform4f(ink, dark ? .47 : .06, dark ? .89 : .44, dark ? .72 : .32, .40 + .44 * row / rows);
+      const progress = reducedMotion ? 1 : Math.min(1, (now - revealedAt) / 780);
+      const frontier = 4 + rows * progress * (2 - progress);
+      for (let row = 0; row < rows && row < frontier; row += 1) {
+        const coverage = Math.min(1, (frontier - row) / 4);
+        gl.uniform4f(ink, shade, shade, shade, coverage * (.40 + .44 * row / rows));
         gl.drawArrays(gl.LINE_STRIP, row * steps, steps);
       }
       canvas.dataset.ready = 'true';
-      if (shown < rows) schedule();
+      if (progress < 1 || tilting) schedule();
     }
     function schedule() {
       if (!frame && visible && !document.hidden) frame = requestAnimationFrame(draw);
@@ -105,18 +121,18 @@ export function PlotHero() {
     const pointer = (event: PointerEvent) => {
       if (motion.matches || event.pointerType === 'touch') return;
       const rect = canvas.getBoundingClientRect();
-      offsetX = ((event.clientX - rect.left) / rect.width - .5) * .14;
-      offsetY = ((event.clientY - rect.top) / rect.height - .5) * .12;
+      aimX = ((event.clientX - rect.left) / rect.width - .5) * .14;
+      aimY = ((event.clientY - rect.top) / rect.height - .5) * .12;
       schedule();
     };
-    const reset = () => { offsetX = 0; offsetY = 0; schedule(); };
+    const reset = () => { aimX = 0; aimY = 0; schedule(); };
     const lost = () => { delete canvas.dataset.ready; };
     canvas.addEventListener('pointermove', pointer);
     canvas.addEventListener('pointerleave', reset);
     canvas.addEventListener('webglcontextlost', lost);
     window.addEventListener('app-theme-change', schedule);
     document.addEventListener('visibilitychange', schedule);
-    motion.addEventListener('change', schedule);
+    motion.addEventListener('change', reset);
     resize.observe(canvas);
     visibility.observe(canvas);
     return () => {
@@ -128,7 +144,7 @@ export function PlotHero() {
       canvas.removeEventListener('webglcontextlost', lost);
       window.removeEventListener('app-theme-change', schedule);
       document.removeEventListener('visibilitychange', schedule);
-      motion.removeEventListener('change', schedule);
+      motion.removeEventListener('change', reset);
       gl.deleteBuffer(buffer);
       gl.deleteProgram(program);
     };
