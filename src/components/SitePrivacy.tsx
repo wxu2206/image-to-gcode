@@ -9,7 +9,6 @@ export function SitePrivacy({ footerHost, bannerHost }: { footerHost: HTMLElemen
   const [saveFailed, setSaveFailed] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
-  const settingsLink = useRef<HTMLAnchorElement>(null);
 
   useEffect(() => {
     function syncConsent() {
@@ -46,13 +45,16 @@ export function SitePrivacy({ footerHost, bannerHost }: { footerHost: HTMLElemen
 
   function closeSettings() {
     setSettingsOpen(false);
-    if (opener.current?.classList.contains('cookie-preferences')) {
-      window.requestAnimationFrame(() => bannerHost.querySelector<HTMLButtonElement>('.cookie-preferences')?.focus({ preventScroll: true }));
-    } else if (opener.current?.isConnected) {
-      opener.current?.focus({ preventScroll: true });
-    } else {
-      document.getElementById('root')?.focus({ preventScroll: true });
+    const trigger = opener.current;
+    opener.current = null;
+    if (trigger && footerHost.contains(trigger)) {
+      trigger.focus({ preventScroll: true });
+      return;
     }
+    window.requestAnimationFrame(() => {
+      const target = bannerHost.querySelector<HTMLButtonElement>('.cookie-dock:not([hidden]) .cookie-preferences, .consent-link');
+      (target ?? document.getElementById('root'))?.focus({ preventScroll: true });
+    });
   }
 
   function choose(next: AnalyticsConsent) {
@@ -60,11 +62,13 @@ export function SitePrivacy({ footerHost, bannerHost }: { footerHost: HTMLElemen
     setChoice(saved);
     setSaveFailed(saved === null);
     void applyAnalyticsConsent(saved);
-    // Keep preferences open and show the new status while the visitor is editing them.
-    if (saved && !settingsOpen) document.getElementById('root')?.focus({ preventScroll: true });
+    closeSettings();
   }
 
-  const status = choice === 'accepted' ? 'Analytics allowed' : choice === 'rejected' ? 'Analytics rejected' : 'No decision saved';
+  const showPanel = settingsOpen || (!choice && !saveFailed);
+  const status = saveFailed ? 'Analytics is off. This browser couldn’t save your choice.'
+    : choice === 'accepted' ? 'Analytics allowed'
+      : choice === 'rejected' ? 'Analytics rejected' : 'No decision saved';
 
   return <>
     {createPortal(<footer className="site-footer">
@@ -73,7 +77,7 @@ export function SitePrivacy({ footerHost, bannerHost }: { footerHost: HTMLElemen
         <a href="/privacy/">Privacy Policy</a>
         <a href="/terms/">Terms of Service</a>
         <a href="/license/">MIT License</a>
-        <a ref={settingsLink} href="/?cookie-settings=1" aria-expanded={settingsOpen} onClick={(event) => {
+        <a href="/?cookie-settings=1" aria-expanded={settingsOpen} onClick={(event) => {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
           openSettings(event.currentTarget);
@@ -81,11 +85,14 @@ export function SitePrivacy({ footerHost, bannerHost }: { footerHost: HTMLElemen
         <a href="https://github.com/wxu2206/image-to-gcode" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </footer>, footerHost)}
-    {choice && !settingsOpen && createPortal(
-      <div className="cookie-dock"><button className="cookie-preferences" type="button" onClick={(event) => openSettings(event.currentTarget)}><Cookie size={15} /> Cookie preferences</button></div>,
+    {createPortal(
+      <div className="cookie-dock" hidden={showPanel}>
+        <button className="cookie-preferences" type="button" aria-describedby="cookie-feedback" onClick={(event) => openSettings(event.currentTarget)}><Cookie size={15} /> Cookie preferences</button>
+        <span id="cookie-feedback" role="status">{showPanel ? '' : status}</span>
+      </div>,
       bannerHost,
     )}
-    {(!choice || settingsOpen) && createPortal(<section
+    {showPanel && createPortal(<section
       className="consent-panel"
       aria-labelledby="consent-heading"
       onKeyDown={(event) => {
@@ -104,11 +111,10 @@ export function SitePrivacy({ footerHost, bannerHost }: { footerHost: HTMLElemen
         </div>
         {settingsOpen && <p className="consent-status" role="status">{status}</p>}
         <p>With your permission, PostHog uses cookies to measure visits and feature use. Minimal error monitoring may run separately to catch app crashes. Your source files stay in your browser. <a href="/privacy/">Privacy Policy</a></p>
-        {saveFailed && <p role="alert">Your browser couldn’t save this choice. Analytics is off.</p>}
       </div>
       <div className="consent-actions">
         <button type="button" aria-pressed={settingsOpen ? choice === 'rejected' : undefined} onClick={() => choose('rejected')}>Reject optional analytics</button>
-        <button type="button" className="consent-accept" aria-pressed={settingsOpen ? choice === 'accepted' : undefined} onClick={() => choose('accepted')}>Accept analytics</button>
+        <button type="button" aria-pressed={settingsOpen ? choice === 'accepted' : undefined} onClick={() => choose('accepted')}>Accept analytics</button>
       </div>
     </section>, bannerHost)}
   </>;

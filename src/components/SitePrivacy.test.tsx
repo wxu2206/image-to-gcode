@@ -30,15 +30,19 @@ describe('site privacy controls', () => {
     expect(banner.getByRole('button', { name: 'Cookie settings' })).toBeTruthy();
     fireEvent.click(banner.getByRole('button', { name: 'Reject optional analytics' }));
     expect(screen.queryByRole('region', { name: 'Optional analytics' })).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Analytics rejected');
     expect(localStorage.getItem(analyticsConsentKey)).toBe('rejected');
     app.unmount();
     mount();
     expect(screen.queryByRole('region', { name: 'Optional analytics' })).toBeNull();
   });
 
-  it('opens preferences from the footer and shows changes and withdrawal immediately', () => {
+  it('saves acceptance and closes settings after withdrawal, returning focus to the footer', () => {
     mount();
     fireEvent.click(screen.getByRole('button', { name: 'Accept analytics' }));
+    expect(screen.queryByRole('region', { name: 'Optional analytics' })).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Analytics allowed');
+    expect(localStorage.getItem(analyticsConsentKey)).toBe('accepted');
     const footer = within(screen.getByRole('navigation', { name: 'Legal and privacy' }));
     const settings = footer.getByRole('link', { name: 'Cookie Settings' });
     fireEvent.click(settings);
@@ -47,9 +51,14 @@ describe('site privacy controls', () => {
     expect(document.activeElement).toBe(panel.getByRole('heading'));
     expect(panel.getByRole('status').textContent).toBe('Analytics allowed');
     fireEvent.click(panel.getByRole('button', { name: 'Reject optional analytics' }));
-    expect(panel.getByRole('status').textContent).toBe('Analytics rejected');
+    expect(screen.queryByRole('region', { name: 'Cookie settings' })).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Analytics rejected');
     expect(localStorage.getItem(analyticsConsentKey)).toBe('rejected');
-    fireEvent.keyDown(panel.getByRole('button', { name: 'Reject optional analytics' }), { key: 'Escape' });
+    expect(document.activeElement).toBe(settings);
+    fireEvent.click(settings);
+    const reject = screen.getByRole('button', { name: 'Reject optional analytics' });
+    expect(reject.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.keyDown(reject, { key: 'Escape' });
     expect(screen.queryByRole('region', { name: 'Cookie settings' })).toBeNull();
     expect(document.activeElement).toBe(settings);
     for (const [label, route] of [['Privacy Policy', '/privacy/'], ['Terms of Service', '/terms/'], ['MIT License', '/license/']]) {
@@ -67,11 +76,14 @@ describe('site privacy controls', () => {
     expect(screen.getByRole('status').textContent).toBe('Analytics allowed');
   });
 
-  it('explains that analytics stays off if saving fails', () => {
+  it.each(['Accept analytics', 'Reject optional analytics'])('dismisses the prompt and leaves analytics off if saving %s fails', (label) => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Access denied'); });
     mount();
-    fireEvent.click(screen.getByRole('button', { name: 'Accept analytics' }));
-    expect(screen.getByRole('alert').textContent).toContain('Analytics is off');
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(screen.queryByRole('region', { name: 'Optional analytics' })).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('Analytics is off');
     expect(localStorage.getItem(analyticsConsentKey)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cookie preferences' }));
+    expect(screen.getByRole('region', { name: 'Cookie settings' })).toBeTruthy();
   });
 });
