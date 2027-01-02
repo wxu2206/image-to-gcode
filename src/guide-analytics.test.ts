@@ -35,6 +35,7 @@ describe('guide-only analytics', () => {
   it('includes the converter, guides, and legal pages in the Vite build', () => {
     expect(viteConfig.build?.rollupOptions?.input).toEqual([
       'index.html',
+      'workspace/index.html',
       'png-to-gcode/index.html',
       'svg-to-gcode/index.html',
       'text-to-gcode/index.html',

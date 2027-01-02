@@ -7,6 +7,7 @@ export default defineConfig({
     rollupOptions: {
       input: [
         'index.html',
+        'workspace/index.html',
         'png-to-gcode/index.html',
         'svg-to-gcode/index.html',
         'text-to-gcode/index.html',

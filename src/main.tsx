@@ -1,7 +1,7 @@
 import { initializeMonitoring } from './monitoring';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { AlertTriangle, Copy, Download, Pause, Play, RotateCcw, Settings2, ZoomIn, ZoomOut } from 'lucide-react';
+import { AlertTriangle, Cable, Code2, Copy, Download, FileText, Image, PanelLeft, PanelRight, Pause, Play, RotateCcw, Settings2, ZoomIn, ZoomOut } from 'lucide-react';
 import { ImageInput } from './components/ImageInput';
 import { TextControls } from './components/TextControls';
 import { PaperControls } from './components/PaperControls';
@@ -42,7 +42,10 @@ import { reflowTextFrame, textFrame, textOutputScale } from './text/placement';
 import { STROKE_FONT_HEIGHT } from './text/fonts';
 import { drawPaper, drawPathOverflow } from './visualization/paper';
 import posthog from './posthog';
+import { ThemeToggle } from './site/ThemeToggle';
+import { useTheme } from './site/theme';
 import './style.css';
+import './workspace.css';
 
 const builtInProfileIds = new Set(builtInProfiles.map((profile) => profile.id));
 const readLocalSetting = (key: string) => {
@@ -105,6 +108,12 @@ function PlacementControls({ settings, aspectRatio, update }: { settings: Settin
 }
 
 export function App() {
+  const theme = useTheme();
+  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [settingsCollapsed, setSettingsCollapsed] = useState(false);
+  const settingsPanel = useRef<HTMLElement>(null);
+  const codePanel = useRef<HTMLElement>(null);
+
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const [initialPaper] = useState(loadPaper);
   const [paper, setPaper] = useState(initialPaper.paper);
@@ -508,8 +517,14 @@ export function App() {
     if (!context) return;
     const width = element.width;
     const height = element.height;
+    const palette = getComputedStyle(document.documentElement);
+    const color = (name: string, fallback: string) => palette.getPropertyValue(name).trim() || fallback;
+    const canvasBg = color('--canvas-bg', '#101318');
+    const workInk = color('--accent', '#39d98a');
+    const noteInk = color('--muted', '#8795a8');
+    const warningInk = color('--warning', '#ffbd59');
     if (!validWorkArea) {
-      context.fillStyle = '#101318';
+      context.fillStyle = canvasBg;
       context.fillRect(0, 0, width, height);
       return;
     }
@@ -519,26 +534,26 @@ export function App() {
     const screen = (point: { x: number; y: number }) => ({ x: originX + point.x * scale, y: originY + (settings.workHeight - point.y) * scale });
     const clear = () => {
       context.setTransform(1, 0, 0, 1, 0, 0);
-      context.fillStyle = '#101318'; context.fillRect(0, 0, width, height);
-      context.fillStyle = '#151d25'; context.fillRect(originX, originY, settings.workWidth * scale, settings.workHeight * scale);
-      drawPaper(context, areas, screen, scale);
+      context.fillStyle = canvasBg; context.fillRect(0, 0, width, height);
+      context.fillStyle = color('--canvas-area', '#151d25'); context.fillRect(originX, originY, settings.workWidth * scale, settings.workHeight * scale);
+      drawPaper(context, areas, screen, scale, theme);
     };
     const foreground = () => {
       context.setTransform(1, 0, 0, 1, 0, 0);
-      context.strokeStyle = '#768492'; context.lineWidth = 1.5; context.strokeRect(originX, originY, settings.workWidth * scale, settings.workHeight * scale);
-      context.fillStyle = '#8795a8'; context.font = '11px monospace'; context.fillText('WORK AREA', originX + 6, originY + 14);
+      context.strokeStyle = color('--border-control', '#768492'); context.lineWidth = 1.5; context.strokeRect(originX, originY, settings.workWidth * scale, settings.workHeight * scale);
+      context.fillStyle = noteInk; context.font = '11px monospace'; context.fillText('WORK AREA', originX + 6, originY + 14);
       const markerX = originX;
       const markerY = originY + settings.workHeight * scale;
       if (markerX > -12 && markerX < width + 12 && markerY > -12 && markerY < height + 12) {
-        context.fillStyle = '#ffbd59'; context.beginPath(); context.arc(markerX, markerY, 3, 0, Math.PI * 2); context.fill();
-        context.fillStyle = '#c8a263'; context.fillText('0,0', markerX + 6, markerY - 6);
+        context.fillStyle = warningInk; context.beginPath(); context.arc(markerX, markerY, 3, 0, Math.PI * 2); context.fill();
+        context.fillStyle = warningInk; context.fillText('0,0', markerX + 6, markerY - 6);
       }
       if (editPlacement && image && !documentMode) {
         const corners = [{ x: 0, y: 0 }, { x: settings.outputWidth, y: 0 }, { x: settings.outputWidth, y: settings.outputHeight }, { x: 0, y: settings.outputHeight }].map((point) => machinePoint(point, settings));
-        context.strokeStyle = '#ffbd59'; context.lineWidth = 1.2; context.setLineDash([5, 4]); context.beginPath();
+        context.strokeStyle = warningInk; context.lineWidth = 1.2; context.setLineDash([5, 4]); context.beginPath();
         corners.forEach((point, index) => { const mapped = screen(point); if (index) context.lineTo(mapped.x, mapped.y); else context.moveTo(mapped.x, mapped.y); });
         context.closePath(); context.stroke(); context.setLineDash([]);
-        context.fillStyle = '#ffbd59';
+        context.fillStyle = warningInk;
         for (const point of corners) { const mapped = screen(point); context.fillRect(mapped.x - 3, mapped.y - 3, 6, 6); }
       }
     };
@@ -596,14 +611,14 @@ export function App() {
         topLeft.x,
         topLeft.y,
       );
-      context.strokeStyle = '#c7d2df'; context.globalAlpha = .92;
+      context.strokeStyle = color('--text', '#c7d2df'); context.globalAlpha = .92;
       context.lineWidth = 1.2 / Math.max(0.0001, (xScale + yScale) / 2);
       context.stroke(cached.path);
       context.restore(); context.globalAlpha = 1;
     };
     const drawMessage = (message: string) => {
       context.setTransform(1, 0, 0, 1, 0, 0);
-      context.fillStyle = '#8f9dad'; context.font = '12px system-ui'; context.textAlign = 'center';
+      context.fillStyle = noteInk; context.font = '12px system-ui'; context.textAlign = 'center';
       context.fillText(message, width / 2, height / 2); context.textAlign = 'start';
     };
     const drawEndpoints = () => {
@@ -613,11 +628,11 @@ export function App() {
       const draw = (point: { x: number; y: number }, color: string, label: string, filled: boolean) => {
         const mapped = screen(point);
         context.beginPath(); context.arc(mapped.x, mapped.y, 4, 0, Math.PI * 2);
-        context.fillStyle = filled ? color : '#101318'; context.fill(); context.strokeStyle = color; context.lineWidth = 1.5; context.stroke();
+        context.fillStyle = filled ? color : canvasBg; context.fill(); context.strokeStyle = color; context.lineWidth = 1.5; context.stroke();
         context.fillStyle = color; context.font = '10px monospace'; context.fillText(label, mapped.x + 7, mapped.y - 7);
       };
-      draw(endpoints.start, '#39d98a', 'START', false);
-      draw(endpoints.end, '#ffbd59', 'END', true);
+      draw(endpoints.start, workInk, 'START', false);
+      draw(endpoints.end, warningInk, 'END', true);
     };
     const paperOverflow = areas.inner && workingBounds && !containsBounds(areas.inner, workingBounds, 1e-9) ? areas.inner : null;
     const machineOverflow = {
@@ -631,12 +646,12 @@ export function App() {
     const stroke = (work: Path2D, travel: Path2D) => {
       context.save(); context.translate(originX, originY); context.scale(scale, scale);
       if (showTravel) {
-        context.globalAlpha = .58; context.strokeStyle = '#9baab9'; context.lineWidth = .9 / scale;
+        context.globalAlpha = .58; context.strokeStyle = noteInk; context.lineWidth = .9 / scale;
         context.setLineDash([3 / scale, 3 / scale]); context.stroke(travel); context.setLineDash([]);
       }
-      context.globalAlpha = .9; context.strokeStyle = '#39d98a'; context.lineWidth = 1.2 / scale; context.stroke(work);
+      context.globalAlpha = .9; context.strokeStyle = workInk; context.lineWidth = 1.2 / scale; context.stroke(work);
       if (paperOverflow || machineOverflow.working || machineOverflow.travel) {
-        drawPathOverflow(context, work, travel, machineOverflow, machineArea, paperOverflow, visible, scale);
+        drawPathOverflow(context, work, travel, machineOverflow, machineArea, paperOverflow, visible, scale, theme);
       }
       context.restore(); context.globalAlpha = 1;
     };
@@ -699,7 +714,7 @@ export function App() {
     if (moves.length) frame = requestAnimationFrame(draw);
     else { drawMessage(currentPreviewMoves ? 'No movements to preview.' : 'Toolpath preview is preparing…'); foreground(); finish(); }
     return () => { cancelled = true; cancelAnimationFrame(frame); };
-  }, [image, sourcePixels, vectorDocument, currentProcessedPreview, currentPreviewMoves, previewMode, showTravel, showEndpoints, settings, editPlacement, zoom, pan, validWorkArea, machineArea, areas, documentMode, workingBounds, travelBounds]);
+  }, [theme, image, sourcePixels, vectorDocument, currentProcessedPreview, currentPreviewMoves, previewMode, showTravel, showEndpoints, settings, editPlacement, zoom, pan, validWorkArea, machineArea, areas, documentMode, workingBounds, travelBounds]);
 
   useEffect(() => {
     const element = playbackCanvas.current;
@@ -1116,13 +1131,66 @@ export function App() {
   const gcodeLines = useMemo(() => currentGcode ? visibleGcodeLines(currentGcode.code, search) : null, [currentGcode, search]);
   const timingTitle = currentTimings && `${documentMode ? `Text ${currentTimings.sourceSegmentCount.toLocaleString()} strokes · ${currentTimings.flattenedPointCount.toLocaleString()} points` : vectorDocument ? `SVG ${currentTimings.sourceSegmentCount.toLocaleString()} segments · flattened ${currentTimings.flattenedPointCount.toLocaleString()} points` : `Image ${currentTimings.imageMs.toFixed(0)}ms · machine resolution ${currentTimings.reductionMs.toFixed(0)}ms`} · extraction ${currentTimings.extractionMs.toFixed(0)}ms · ordering ${currentTimings.orderingMs.toFixed(0)}ms · movements ${currentTimings.movementMs.toFixed(0)}ms · G-code ${currentTimings.gcodeMs.toFixed(0)}ms · stats ${currentTimings.statisticsMs.toFixed(0)}ms · transfer ${currentTimings.transferMs.toFixed(0)}ms${currentTimings.previewPreparationMs === null ? '' : ` · preview prep ${currentTimings.previewPreparationMs.toFixed(0)}ms`}${currentTimings.previewMs === null ? '' : ` · preview render ${currentTimings.previewMs.toFixed(0)}ms`}`;
 
-  return <div className="app">
-    <header><div className="brand"><Settings2 size={20} /> image<span>→</span>gcode <small>LOCAL CAM</small></div><div className="toolbar"><a className="guide-link" href="#about-converter">Guides</a><ImageInput variant="toolbar" sourceType={documentMode ? 'document' : 'artwork'} onFile={upload} /><span className={`preflight-compact ${image ? preflight.status : ''}`} role="status">{!image ? 'Preflight waiting' : preflight.status === 'passed' ? '✓ Preflight passed' : preflight.status === 'warnings' ? `⚠ ${preflight.warningCount} warning${preflight.warningCount === 1 ? '' : 's'}` : `✕ ${preflight.blockingCount} blocking`}</span><button className="header-export" disabled={!image || placementPending} title={placementPending ? 'Waiting for placement update' : preflight.status === 'blocked' ? 'Review blocking preflight issues' : undefined} onClick={() => openPreflight('download')}><Download size={16} /> {documentMode ? `Download page ${textPage + 1}` : 'Download G-code'}</button></div></header>
+  function focusInspector() {
+    codePanel.current?.scrollIntoView?.({ block: 'nearest' });
+    codePanel.current?.focus({ preventScroll: true });
+  }
+
+  const progressIsIndeterminate = pipeline.active && (pipeline.label === 'Reading source…' || (pipeline.label === 'Generating G-code…' && pipeline.value === 0));
+  return <div className={`app${railCollapsed ? ' compact-rail' : ''}`}>
+    <header className="editor-header">
+      <a className="brand" href="/"><Cable size={20} /> <span>Image to G-code</span></a>
+      <div className="toolbar"><a className="guide-link" href="#about-converter">Guides</a><ThemeToggle /><ImageInput variant="toolbar" sourceType={documentMode ? 'document' : 'artwork'} onFile={upload} /><span className={`preflight-compact ${image ? preflight.status : ''}`} role="status">{!image ? 'Preflight waiting' : preflight.status === 'passed' ? '✓ Preflight passed' : preflight.status === 'warnings' ? `⚠ ${preflight.warningCount} warning${preflight.warningCount === 1 ? '' : 's'}` : `✕ ${preflight.blockingCount} blocking`}</span><button className="header-export" disabled={!image || placementPending} title={placementPending ? 'Waiting for placement update' : preflight.status === 'blocked' ? 'Review blocking preflight issues' : undefined} onClick={() => openPreflight('download')}><Download size={16} /> {documentMode ? `Download page ${textPage + 1}` : 'Download G-code'}</button></div>
+    </header>
     <main className="layout">
-      <aside className="sidebar">
-        <h2>Job setup</h2>
-        <div className="control-group source-controls">
+      <aside className="work-rail" aria-label="Workspace navigation">
+        <div className="rail-head"><strong>Workspace</strong><button type="button" aria-label={railCollapsed ? 'Expand workspace navigation' : 'Collapse workspace navigation'} aria-expanded={!railCollapsed} onClick={() => setRailCollapsed((value) => !value)}><PanelLeft size={17} /></button></div>
+        <div className="rail-workflow">
           <label>Source workflow<select aria-label="Source workflow" value={documentMode ? 'document' : 'artwork'} onChange={(event) => selectWorkflow(event.target.value as 'artwork' | 'document')}><option value="artwork">Image / vector</option><option value="document">Text / document</option></select></label>
+        </div>
+        {railCollapsed && <div className="rail-formats" role="group" aria-label="Source workflow">
+          <button type="button" title="Image / vector" aria-label="Image or vector workflow" aria-pressed={!documentMode} onClick={() => selectWorkflow('artwork')}><Image size={17} /></button>
+          <button type="button" title="Text / document" aria-label="Text or document workflow" aria-pressed={documentMode} onClick={() => selectWorkflow('document')}><FileText size={17} /></button>
+        </div>}
+        <button type="button" className="rail-link" aria-label="Go to job settings" title="Go to job settings" onClick={() => {
+          setSettingsCollapsed(false);
+          settingsPanel.current?.scrollIntoView?.({ block: 'nearest' });
+          settingsPanel.current?.focus({ preventScroll: true });
+        }}><Settings2 size={17} /><span>Job setup</span></button>
+        <button type="button" className="rail-link" aria-label="Go to G-code inspector" title="Go to G-code inspector" onClick={focusInspector}><Code2 size={17} /><span>G-code inspector</span></button>
+      </aside>
+      <section className="workspace">
+        <div className="workspace-head">
+          <div className="file-meta">{image ? <><b>{name || 'Typed text'}</b> · {documentMode ? <><span className="vector-badge">TEXT PATHS</span> · page {textPage + 1} of {textPageInfo?.pageCount ?? 1}</> : <>{vectorDocument && <><span className="vector-badge">VECTOR</span> · </>}{Number(image.naturalWidth.toFixed(2))} × {Number(image.naturalHeight.toFixed(2))}{vectorDocument ? ' SVG units' : ' px'} · {(image.naturalWidth / image.naturalHeight).toFixed(2)}:1</>}</> : documentMode ? 'Type text or import a DOCX / text PDF' : 'No source loaded — import a file or drop it below'}</div>
+          <div className="preview-tools">
+            <div className="preview-modes" role="group" aria-label="Preview mode">
+              {((documentMode ? ['toolpath'] : vectorDocument ? ['original', 'toolpath'] : ['original', 'processed', 'toolpath']) as PreviewMode[]).map((candidate) => <button key={candidate} type="button" disabled={!image} className={previewMode === candidate ? 'selected' : ''} aria-pressed={previewMode === candidate} onClick={() => setPreviewMode(candidate)}>{candidate[0].toUpperCase()}{candidate.slice(1)}</button>)}
+            </div>
+            <div className="iconbar" aria-label="Viewport controls">
+              {image && !documentMode && <button type="button" className={editPlacement ? 'selected' : ''} aria-pressed={editPlacement} title="Edit image placement" onClick={() => setEditPlacement((value) => !value)}>Edit placement</button>}
+              <button type="button" title="Zoom out" aria-label="Zoom out" disabled={!image} onClick={() => zoomPreview(1 / 1.2)}><ZoomOut size={16} /></button>
+              <output className="zoom-readout" aria-live="polite">{Math.round(zoom * 100)}%</output>
+              <button type="button" title="Zoom in" aria-label="Zoom in" disabled={!image} onClick={() => zoomPreview(1.2)}><ZoomIn size={16} /></button>
+              <button type="button" title="Fit current preview" aria-label="Fit current preview" disabled={!validWorkArea} onClick={fitPreview}><RotateCcw size={16} /></button>
+            </div>
+          </div>
+        </div>
+        <div className="job-progress" title={timingTitle || undefined} role="status" aria-live="polite"><div className="progress-copy"><span>{pipeline.label}</span><b>{!progressIsIndeterminate && (pipeline.active || pipeline.value === 1) ? `${Math.round(pipeline.value * 100)}%` : null}</b></div><div className="progress-track"><progress aria-label="Toolpath processing progress" max="1" value={progressIsIndeterminate ? undefined : pipeline.value} /></div>{currentTimings && <small>{currentTimings.movementCount.toLocaleString()} moves · {Math.round(currentTimings.packedMovementBytes / 1024).toLocaleString()} KiB packed · worker {(currentTimings.totalMs / 1000).toFixed(2)} s{currentTimings.previewMs === null ? '' : ` · preview ${(currentTimings.previewMs / 1000).toFixed(2)} s`}</small>}</div>
+        <div className="canvas-wrap" ref={preview}><ImageInput variant="dropzone" sourceType={documentMode ? 'document' : 'artwork'} browseOnClick={!image} onFile={upload}><div className="toolpath-canvases" onClick={image ? (event) => event.stopPropagation() : undefined}>
+          <canvas ref={canvas} width="1100" height="700" role="img" aria-label={!image ? 'Paper and machine work area' : editPlacement && !documentMode ? 'Drawing placement preview. Numeric placement controls are available in Job setup.' : `${previewMode[0].toUpperCase()}${previewMode.slice(1)} preview. Viewport buttons provide keyboard-accessible zoom and fit controls.`} aria-describedby="paper-preview-key" onDoubleClick={image ? fitPreview : undefined} onPointerDown={image ? startPreviewPointer : undefined} onPointerMove={movePreviewPointer} onPointerUp={endPreviewPointer} onPointerCancel={endPreviewPointer} />
+          <canvas ref={playbackCanvas} className="playback-canvas" width="1100" height="700" aria-hidden="true" />
+          {image && <><div className="preview-status"><span>{previewMode}</span><span>{Math.round(zoom * 100)}%</span><span>{settings.outputWidth.toFixed(1)} × {settings.outputHeight.toFixed(1)} {settings.units}</span>{previewMode === 'toolpath' && currentTimings?.previewSegments ? <span>{currentTimings.previewSegments.toLocaleString()} segments</span> : null}</div>
+          <div className="preview-hint">{editPlacement && !documentMode ? 'Drag to move · Drag corners to resize · Scroll to zoom' : previewMode === 'toolpath' ? 'Scroll to zoom · Drag to pan · Double-click to fit' : 'Preview only · Scroll to zoom · Drag to pan · Double-click to fit'}</div>
+        </>}{!image && <div className="preview-empty"><b>Toolpath preview</b><span>{documentMode ? 'Type text in the sidebar or import a DOCX / text PDF.' : 'Upload an image or SVG to generate a preview.'}</span></div>}</div></ImageInput></div>
+        <PaperPreviewLegend work={machineArea} sheet={areas.sheet} inner={areas.inner} drawable={areas.drawable}
+          working={workingBounds} travel={travelBounds} toolpath={previewMode === 'toolpath' && Boolean(image)} />
+      </section>
+
+      <div className={`right-dock${settingsCollapsed ? ' settings-collapsed' : ''}`}>
+      <aside className="sidebar" tabIndex={-1} ref={settingsPanel}>
+        <div className="settings-head"><h2>Job setup</h2><button type="button" aria-expanded={!settingsCollapsed} aria-label={settingsCollapsed ? 'Expand job settings' : 'Collapse job settings'} onClick={() => setSettingsCollapsed((value) => !value)}><PanelRight size={17} /></button></div>
+        <div className="settings-body" hidden={settingsCollapsed}>
+        <div className="control-group source-controls">
           {!documentMode && <label>Conversion mode<select value={mode} disabled={Boolean(vectorDocument)} onChange={(event) => { const next = event.target.value as Exclude<ConversionMode, 'vector' | 'text'>; lastRasterModeRef.current = next; setMode(next); }}>{vectorDocument ? <option value="vector">Native SVG vectors</option> : <><option value="raster">Raster / scanline</option><option value="contour">Contour / outline</option><option value="grayscale">Grayscale engraving</option></>}</select></label>}
           <label>Output profile<select value={profileId} onChange={(event) => setProfileId(event.target.value)}>{profiles.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           <button className="minor" type="button" onClick={duplicateProfile}>Duplicate profile</button>
@@ -1163,34 +1231,10 @@ export function App() {
           {currentTimings && <div className="complexity">{vectorDocument && <>{vectorDocument.paths.length.toLocaleString()} vector paths · {currentTimings.sourceSegmentCount.toLocaleString()} SVG segments → {currentTimings.flattenedPointCount.toLocaleString()} points<br /></>}{currentTimings.movementCount.toLocaleString()} movements<br />{Math.round(currentTimings.packedMovementBytes / 1024).toLocaleString()} KiB worker-packed<br />{currentGcode ? `${(currentGcode.characters / 1_000_000).toFixed(2)} MB G-code` : 'G-code generated on demand'}</div>}
           <label className="preview-quality"><span>Preview Quality</span><small>Canvas only — never changes G-code or statistics.</small><div role="group" aria-label="Preview Quality">{(['low', 'balanced', 'high', 'full'] as PreviewQuality[]).map((quality) => <button key={quality} type="button" className={settings.previewQuality === quality ? 'selected' : ''} aria-pressed={settings.previewQuality === quality} onClick={() => set('previewQuality', quality)}>{quality}</button>)}</div></label>
         </section>
-      </aside>
-      <section className="workspace">
-        <div className="workspace-head">
-          <div className="file-meta">{image ? <><b>{name || 'Typed text'}</b> · {documentMode ? <><span className="vector-badge">TEXT PATHS</span> · page {textPage + 1} of {textPageInfo?.pageCount ?? 1}</> : <>{vectorDocument && <><span className="vector-badge">VECTOR</span> · </>}{image.naturalWidth} × {image.naturalHeight}{vectorDocument ? ' SVG units' : ' px'} · {(image.naturalWidth / image.naturalHeight).toFixed(2)}:1</>}</> : documentMode ? 'Type text or import a DOCX / text PDF' : 'No source loaded — import a file or drop it below'}</div>
-          <div className="preview-tools">
-            <div className="preview-modes" role="group" aria-label="Preview mode">
-              {((documentMode ? ['toolpath'] : vectorDocument ? ['original', 'toolpath'] : ['original', 'processed', 'toolpath']) as PreviewMode[]).map((candidate) => <button key={candidate} type="button" disabled={!image} className={previewMode === candidate ? 'selected' : ''} aria-pressed={previewMode === candidate} onClick={() => setPreviewMode(candidate)}>{candidate[0].toUpperCase()}{candidate.slice(1)}</button>)}
-            </div>
-            <div className="iconbar" aria-label="Viewport controls">
-              {image && !documentMode && <button type="button" className={editPlacement ? 'selected' : ''} aria-pressed={editPlacement} title="Edit image placement" onClick={() => setEditPlacement((value) => !value)}>Edit placement</button>}
-              <button type="button" title="Zoom out" aria-label="Zoom out" disabled={!image} onClick={() => zoomPreview(1 / 1.2)}><ZoomOut size={16} /></button>
-              <output className="zoom-readout" aria-live="polite">{Math.round(zoom * 100)}%</output>
-              <button type="button" title="Zoom in" aria-label="Zoom in" disabled={!image} onClick={() => zoomPreview(1.2)}><ZoomIn size={16} /></button>
-              <button type="button" title="Fit current preview" aria-label="Fit current preview" disabled={!validWorkArea} onClick={fitPreview}><RotateCcw size={16} /></button>
-            </div>
-          </div>
         </div>
-        <div className="job-progress" title={timingTitle || undefined} role="status" aria-live="polite"><div className="progress-copy"><span>{pipeline.label}</span><b>{Math.round(pipeline.value * 100)}%</b></div><div className="progress-track"><progress aria-label="Toolpath processing progress" max="1" value={pipeline.value} /></div>{currentTimings && <small>{currentTimings.movementCount.toLocaleString()} moves · {Math.round(currentTimings.packedMovementBytes / 1024).toLocaleString()} KiB packed · worker {(currentTimings.totalMs / 1000).toFixed(2)} s{currentTimings.previewMs === null ? '' : ` · preview ${(currentTimings.previewMs / 1000).toFixed(2)} s`}</small>}</div>
-        <div className="canvas-wrap" ref={preview}><ImageInput variant="dropzone" sourceType={documentMode ? 'document' : 'artwork'} browseOnClick={!image} onFile={upload}><div className="toolpath-canvases" onClick={image ? (event) => event.stopPropagation() : undefined}>
-          <canvas ref={canvas} width="1100" height="700" role="img" aria-label={!image ? 'Paper and machine work area' : editPlacement && !documentMode ? 'Drawing placement preview. Numeric placement controls are available in Job setup.' : `${previewMode[0].toUpperCase()}${previewMode.slice(1)} preview. Viewport buttons provide keyboard-accessible zoom and fit controls.`} aria-describedby="paper-preview-key" onDoubleClick={image ? fitPreview : undefined} onPointerDown={image ? startPreviewPointer : undefined} onPointerMove={movePreviewPointer} onPointerUp={endPreviewPointer} onPointerCancel={endPreviewPointer} />
-          <canvas ref={playbackCanvas} className="playback-canvas" width="1100" height="700" aria-hidden="true" />
-          {image && <><div className="preview-status"><span>{previewMode}</span><span>{Math.round(zoom * 100)}%</span><span>{settings.outputWidth.toFixed(1)} × {settings.outputHeight.toFixed(1)} {settings.units}</span>{previewMode === 'toolpath' && currentTimings?.previewSegments ? <span>{currentTimings.previewSegments.toLocaleString()} segments</span> : null}</div>
-          <div className="preview-hint">{editPlacement && !documentMode ? 'Drag to move · Drag corners to resize · Scroll to zoom' : previewMode === 'toolpath' ? 'Scroll to zoom · Drag to pan · Double-click to fit' : 'Preview only · Scroll to zoom · Drag to pan · Double-click to fit'}</div>
-        </>}{!image && <div className="preview-empty"><b>Toolpath preview</b><span>{documentMode ? 'Type text in the sidebar or import a DOCX / text PDF.' : 'Upload an image or SVG to generate a preview.'}</span></div>}</div></ImageInput></div>
-        <PaperPreviewLegend work={machineArea} sheet={areas.sheet} inner={areas.inner} drawable={areas.drawable}
-          working={workingBounds} travel={travelBounds} toolpath={previewMode === 'toolpath' && Boolean(image)} />
-      </section>
-      <aside className="code" aria-label="G-code inspector"><div className="code-head"><h2>G-code inspector</h2><button disabled={!image || placementPending || gcodeState === 'generating'} title={preflight.status === 'blocked' ? 'Open preflight to review blocking export issues' : 'Review preflight before copying'} onClick={() => openPreflight('copy')}><Copy size={15} /> {gcodeState === 'generating' ? 'Generating…' : 'Copy'}</button></div>{currentGcode ? <><input aria-label="Search G-code" aria-describedby="gcode-search-status" placeholder="Search G-code" value={search} onChange={(event) => setSearch(event.target.value)} /><p className="code-limit" id="gcode-search-status" role="status" aria-live="polite">{gcodeLines?.summary}</p><pre aria-label="G-code search results">{gcodeLines?.lines.map((line, index) => <div key={index} className={search && line.toLowerCase().includes(search.toLowerCase()) ? 'match' : ''}><i>{String((gcodeLines?.start ?? 1) + index).padStart(4, '0')}</i>{line}</div>)}</pre></> : <div className="gcode-empty"><p>{placementPending ? 'Updating placement…' : currentJobResult ? `G-code for ${documentMode ? `page ${textPage + 1}` : 'this job'} is ready to generate on demand.` : image ? 'Toolpath is still processing or requires correction.' : documentMode ? 'Type text or import a document to prepare G-code.' : 'Import an image to prepare G-code.'}</p><button disabled={!currentJobResult || placementPending || gcodeState === 'generating'} onClick={() => requestGcode('inspect')}>{gcodeState === 'generating' ? 'Generating G-code…' : 'Open G-code inspector'}</button></div>}</aside>
+      </aside>
+      <aside className="code" aria-label="G-code inspector" ref={codePanel} tabIndex={-1}><div className="code-head"><h2>G-code inspector</h2><button disabled={!image || placementPending || gcodeState === 'generating'} title={preflight.status === 'blocked' ? 'Open preflight to review blocking export issues' : 'Review preflight before copying'} onClick={() => openPreflight('copy')}><Copy size={15} /> {gcodeState === 'generating' ? 'Generating…' : 'Copy'}</button></div>{currentGcode ? <><input aria-label="Search G-code" aria-describedby="gcode-search-status" placeholder="Search G-code" value={search} onChange={(event) => setSearch(event.target.value)} /><p className="code-limit" id="gcode-search-status" role="status" aria-live="polite">{gcodeLines?.summary}</p><pre aria-label="G-code search results">{gcodeLines?.lines.map((line, index) => <div key={index} className={search && line.toLowerCase().includes(search.toLowerCase()) ? 'match' : ''}><i>{String((gcodeLines?.start ?? 1) + index).padStart(4, '0')}</i>{line}</div>)}</pre></> : <div className="gcode-empty"><p>{placementPending ? 'Updating placement…' : currentJobResult ? `G-code for ${documentMode ? `page ${textPage + 1}` : 'this job'} is ready to generate on demand.` : image ? 'Toolpath is still processing or requires correction.' : documentMode ? 'Type text or import a document to prepare G-code.' : 'Import an image to prepare G-code.'}</p><button disabled={!currentJobResult || placementPending || gcodeState === 'generating'} onClick={() => requestGcode('inspect')}>{gcodeState === 'generating' ? 'Generating G-code…' : 'Open G-code inspector'}</button></div>}</aside>
+      </div>
     </main>
     <section className="playback" aria-labelledby="playback-heading">
       <div className="playback-view">
@@ -1232,6 +1276,7 @@ export function App() {
       </div>
     </section>
     {reviewOpen && <PreflightDialog result={preflight} settings={settings} profile={profile} mode={mode} action={reviewAction} generating={gcodeState === 'generating'} gcodeMegabytes={currentGcode ? currentGcode.characters / 1_000_000 : null} closeButtonRef={reviewCloseButton} onClose={closePreflight} onConfirm={() => { const approvedKey = reviewKey; const approvedAction = reviewAction; closePreflight(); requestGcode(approvedAction, approvedKey, true); }} />}
+    {gcodeState === 'ready' && <div className="completion-spark" aria-hidden="true"><i /><i /><i /><i /></div>}
     <section className="job-status" aria-label="Job status and safety">{complexity?.level === 'extreme' && approvedExtremeKey !== complexityKey && <div className="warning complexity-warning" role="alert"><AlertTriangle size={15} />This setting estimates {complexity.movements.toLocaleString()} movements and may use significant memory. Recommended: ≥ {complexity.recommendedDetail.toFixed(2)} mm.<button onClick={() => setApprovedExtremeKey(complexityKey)}>Process anyway</button></div>}{workerError && <div className="warning" role="alert"><AlertTriangle size={15} />{workerError}</div>}{copyNotice && <div className="copy-status" role="status">{copyNotice}</div>}<JobWarnings warnings={currentJobResult?.warnings ?? []} />{currentStats && currentJobResult && <div className="stats" aria-label="Toolpath statistics"><span>{currentStats.movementCount} movements</span><span>{currentStats.working} working / {currentStats.travels} travel moves</span><span>{currentStats.work.toFixed(1)} {settings.units} drawing</span><span>{currentStats.travel.toFixed(1)} {settings.units} travel</span><span>{Math.round(currentStats.travelEfficiency * 100)}% efficient · {currentStats.toolLifts} lifts</span><span title="Approximate. Controller acceleration, dwell, and custom commands may change real runtime.">Estimated time: {formatEstimatedDuration(currentStats.estimate.totalMinutes)}</span><span>X {currentStats.bounds?.minX.toFixed(1)}–{currentStats.bounds?.maxX.toFixed(1)} · Y {currentStats.bounds?.minY.toFixed(1)}–{currentStats.bounds?.maxY.toFixed(1)}</span></div>}<div className="safety"><AlertTriangle aria-hidden="true" size={15} /><span>Always inspect G-code and verify your machine configuration. Previewing does not guarantee safe operation.</span></div></section>
   </div>;
 }

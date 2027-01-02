@@ -13,10 +13,11 @@ import { layoutText } from './src/text/layout';
 import { defaultTextLayout } from './src/text/types';
 
 const base = 'https://imagetogcode.ca';
-const routes = ['/', '/svg-to-gcode/', '/png-to-gcode/', '/text-to-gcode/'];
+const routes = ['/', '/workspace/', '/svg-to-gcode/', '/png-to-gcode/', '/text-to-gcode/'];
 const examples = ['/examples/curves-and-lines.svg', '/examples/shapes-and-tones.png', '/examples/LICENSE.txt'];
 const read = (file) => readFileSync(file, 'utf8');
 const parseHtml = (source) => new DOMParser().parseFromString(source, 'text/html');
+const guideRoutes = routes.slice(2);
 const pages = routes.map((route) => {
   const file = route === '/' ? 'index.html' : `${route.slice(1)}index.html`;
   return { route, doc: parseHtml(read(file)) };
@@ -55,18 +56,21 @@ describe('Public SEO documents', () => {
     expect(headings.size).toBe(routes.length);
   });
 
-  it('makes static home content discoverable without replacing the converter or hiding content', () => {
+  it('provides separate landing and workspace documents and retains the static converter guides', () => {
     const home = pages[0].doc;
-    const root = home.querySelector('#root');
-    const about = home.querySelector('#about-converter');
+    const workspace = pages[1].doc;
+    expect(home.querySelector('script[type="module"]')?.getAttribute('src')).toBe('/src/site/landing.tsx');
+    expect(home.querySelector('noscript a[href="/svg-to-gcode/"]')).not.toBeNull();
+    const root = workspace.querySelector('#root');
+    const about = workspace.querySelector('#about-converter');
     expect(root?.nextElementSibling).toBe(about);
     expect(about?.hasAttribute('hidden')).toBe(false);
     expect(about?.getAttribute('aria-hidden')).toBeNull();
-    expect(home.querySelector('script[type="module"]')?.getAttribute('src')).toBe('/src/main.tsx');
+    expect(workspace.querySelector('script[type="module"]')?.getAttribute('src')).toBe('/src/main.tsx');
     expect(about?.textContent).toMatch(/PNG, JPEG, WebP and SVG/);
     expect(about?.textContent).toMatch(/DOCX files and text-based PDFs/);
     expect(about?.textContent).toMatch(/locally in your browser/);
-    for (const route of routes.slice(1)) {
+    for (const route of guideRoutes) {
       const link = about?.querySelector(`a[href="${route}"]`);
       expect(link?.getAttribute('target')).toBe('_blank');
       expect(link?.getAttribute('rel')).toContain('noopener');
@@ -74,19 +78,20 @@ describe('Public SEO documents', () => {
   });
 
   it('ships useful standalone guides with working internal links and only the shared analytics module', () => {
-    for (const { route, doc } of pages.slice(1)) {
-      const scripts = doc.querySelectorAll('script');
+    for (const { route, doc } of pages.slice(2)) {
+      expect(doc.querySelector('head script[src="/theme-init.js"]')).not.toBeNull();
+      const scripts = doc.querySelectorAll('script[type="module"]');
       expect(scripts).toHaveLength(1);
       expect(scripts[0].getAttribute('type')).toBe('module');
       expect(scripts[0].getAttribute('src')).toBe('/src/guide-analytics.ts');
       expect(scripts[0].textContent.trim()).toBe('');
       expect(doc.querySelector('main')?.textContent?.length).toBeGreaterThan(1000);
-      expect(doc.querySelector('main a[href="/"]')).not.toBeNull();
+      expect(doc.querySelector('main a[href="/workspace/"]')).not.toBeNull();
       expect(doc.querySelector('main')?.textContent).toContain('Never run unreviewed output');
-      expect(doc.querySelector('link[rel="stylesheet"]')?.getAttribute('href')).toBe('/guides.css');
+      expect(doc.querySelector('link[rel="stylesheet"][href="/guides.css"]')).not.toBeNull();
       const internalLinks = [...doc.querySelectorAll('a[href^="/"]')].map((link) => link.getAttribute('href')?.split('#')[0]);
       expect(internalLinks).toContain('/');
-      for (const other of routes.filter((candidate) => candidate !== route)) expect(internalLinks).toContain(other);
+      for (const other of guideRoutes.filter((candidate) => candidate !== route)) expect(internalLinks).toContain(other);
       for (const link of internalLinks) expect([...routes, ...examples]).toContain(link);
     }
   });
@@ -181,10 +186,10 @@ describe('Legal pages', () => {
     const doc = parseHtml(read(`.${route}index.html`));
     expect(doc.querySelector('h1')?.textContent).toBe(heading);
     expect(doc.querySelector('link[rel="canonical"]')?.getAttribute('href')).toBe(base + route);
-    expect(doc.querySelector('link[rel="stylesheet"]')?.getAttribute('href')).toBe('/guides.css');
+    expect(doc.querySelector('link[rel="stylesheet"][href="/guides.css"]')).not.toBeNull();
     expect(doc.querySelector('nav a[href="/"]')?.textContent).toBe('Image to G-code');
     expect(doc.querySelector('footer a[href="/?cookie-settings=1"]')?.textContent).toBe('Cookie Settings');
-    expect(doc.querySelector('script')).toBeNull();
+    expect([...doc.querySelectorAll('script')].map((node) => node.getAttribute('src'))).toEqual(['/theme-init.js']);
   });
 
   it('displays the repository license verbatim', () => {

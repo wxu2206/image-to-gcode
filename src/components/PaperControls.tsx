@@ -1,3 +1,4 @@
+import { HoldConfirm } from './HoldConfirm';
 import { useState } from 'react';
 import {
   boundsHeight, boundsWidth, paperAreas, paperDimensions, paperError,
@@ -128,14 +129,11 @@ function SetupPresets({ paper, settings, profiles, profileId, onApply }: Pick<Pr
       </> : <button type="button" disabled={!name.trim() || duplicateName || Boolean(paperError(paper))} onClick={save}>Save current setup</button>}
     </div>
     {duplicateName && <small className="inline-warning">Choose a unique preset name.</small>}
-    {preset && confirmDelete && <div className="placement-actions">
-      <button type="button" onClick={() => {
-        if (persist(stored.presets.filter((item) => item.id !== preset.id), 'Setup preset deleted.')) {
-          setSelection(''); setName(''); setIncludePlacement(false); setConfirmDelete(false);
-        }
-      }}>Confirm delete</button>
-      <button type="button" onClick={() => setConfirmDelete(false)}>Cancel</button>
-    </div>}
+    {preset && confirmDelete && <HoldConfirm onCancel={() => setConfirmDelete(false)} onConfirm={() => {
+      if (persist(stored.presets.filter((item) => item.id !== preset.id), 'Setup preset deleted.')) {
+        setSelection(''); setName(''); setIncludePlacement(false); setConfirmDelete(false);
+      }
+    }} />}
     {stored.notice && <small className="field-help" role="status">{stored.notice}</small>}
   </details>;
 }

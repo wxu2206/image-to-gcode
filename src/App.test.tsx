@@ -442,3 +442,16 @@ describe('Paper setup and placement', () => {
     expect(first).not.toBe(second);
   });
 });
+
+it('collapses and reopens the workspace rails without changing the selected workflow', () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse workspace navigation' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Text or document workflow' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Expand workspace navigation' }));
+  expect((screen.getByLabelText('Source workflow') as HTMLSelectElement).value).toBe('document');
+  const settings = screen.getByRole('button', { name: 'Collapse job settings' });
+  fireEvent.click(settings);
+  expect(screen.getByRole('button', { name: 'Expand job settings' }).getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(screen.getByRole('button', { name: 'Go to job settings' }));
+  expect(screen.getByRole('button', { name: 'Collapse job settings' }).getAttribute('aria-expanded')).toBe('true');
+});
