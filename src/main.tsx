@@ -1,5 +1,5 @@
 import { initializeMonitoring } from './monitoring';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AlertTriangle, Copy, Download, Pause, Play, RotateCcw, Settings2, ZoomIn, ZoomOut } from 'lucide-react';
 import { ImageInput } from './components/ImageInput';
@@ -9,6 +9,7 @@ import { PreflightDialog, type PreflightExportAction } from './components/Prefli
 import { MachineControls } from './components/MachineControls';
 import { NumberInput } from './components/NumberInput';
 import { JobWarnings } from './components/JobWarnings';
+import { SitePrivacy } from './components/SitePrivacy';
 import { visibleGcodeLines } from './utils/gcodeSearch';
 import { loadProfiles, loadSettings, profiles as builtInProfiles } from './core/machine';
 import { estimateComplexity } from './core/complexity';
@@ -138,6 +139,8 @@ export function App() {
   const [playbackMinutes, setPlaybackMinutes] = useState(0);
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [search, setSearch] = useState('');
+  const preview = useRef<HTMLDivElement>(null);
+  const previewWheel = useRef<(event: WheelEvent) => void>(() => {});
   const canvas = useRef<HTMLCanvasElement>(null);
   const playbackCanvas = useRef<HTMLCanvasElement>(null);
   const reviewCloseButton = useRef<HTMLButtonElement>(null);
@@ -882,11 +885,24 @@ export function App() {
     pendingViewportRef.current = null;
     setZoom(next.zoom); setPan(next.pan);
   }, [previewMode, currentStats?.bounds, imagePreviewBounds, settings.workWidth, settings.workHeight, validWorkArea]);
-  const handlePreviewWheel = (event: React.WheelEvent<HTMLCanvasElement>) => {
-    event.preventDefault();
-    const delta = Math.max(-100, Math.min(100, event.deltaY));
-    zoomPreview(Math.exp(-delta * .0025), event.clientX, event.clientY);
-  };
+  useLayoutEffect(() => {
+    previewWheel.current = (event) => {
+      event.preventDefault();
+      const unit = event.deltaMode;
+      const pixelsPerUnit = unit === WheelEvent.DOM_DELTA_LINE ? 16
+        : unit === WheelEvent.DOM_DELTA_PAGE ? (preview.current?.clientHeight || 100) : 1;
+      const delta = Math.max(-100, Math.min(100, event.deltaY * pixelsPerUnit));
+      if (delta) zoomPreview(Math.exp(-delta * .0025), event.clientX, event.clientY);
+    };
+  });
+  useEffect(() => {
+    const element = preview.current;
+    if (!element) return;
+    const handleWheel = (event: WheelEvent) => previewWheel.current(event);
+    // React's delegated wheel listener is passive in browsers. The preview owns this gesture.
+    element.addEventListener('wheel', handleWheel, { passive: false });
+    return () => element.removeEventListener('wheel', handleWheel);
+  }, []);
   const pointerMachinePoint = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (!validWorkArea) return null;
     const target = viewportCanvas();
@@ -1029,20 +1045,63 @@ export function App() {
           </div>
         </div>
         <div className="job-progress" title={timingTitle || undefined} role="status" aria-live="polite"><div className="progress-copy"><span>{pipeline.label}</span><b>{Math.round(pipeline.value * 100)}%</b></div><div className="progress-track"><progress aria-label="Toolpath processing progress" max="1" value={pipeline.value} /></div>{currentTimings && <small>{currentTimings.movementCount.toLocaleString()} moves · {Math.round(currentTimings.packedMovementBytes / 1024).toLocaleString()} KiB packed · worker {(currentTimings.totalMs / 1000).toFixed(2)} s{currentTimings.previewMs === null ? '' : ` · preview ${(currentTimings.previewMs / 1000).toFixed(2)} s`}</small>}</div>
-        <div className="canvas-wrap"><ImageInput variant="dropzone" sourceType={documentMode ? 'document' : 'artwork'} browseOnClick={!image} onFile={upload}>{image ? <div className="toolpath-canvases" onClick={(event) => event.stopPropagation()}>
-          <canvas ref={canvas} width="1100" height="700" role="img" aria-label={editPlacement ? 'Image placement preview. Numeric placement controls are available in Job setup.' : `${previewMode[0].toUpperCase()}${previewMode.slice(1)} preview. Viewport buttons provide keyboard-accessible zoom and fit controls.`} onWheel={handlePreviewWheel} onDoubleClick={fitPreview} onPointerDown={startPreviewPointer} onPointerMove={movePreviewPointer} onPointerUp={endPreviewPointer} onPointerCancel={endPreviewPointer} />
+        <div className="canvas-wrap" ref={preview}><ImageInput variant="dropzone" sourceType={documentMode ? 'document' : 'artwork'} browseOnClick={!image} onFile={upload}>{image ? <div className="toolpath-canvases" onClick={(event) => event.stopPropagation()}>
+          <canvas ref={canvas} width="1100" height="700" role="img" aria-label={editPlacement ? 'Image placement preview. Numeric placement controls are available in Job setup.' : `${previewMode[0].toUpperCase()}${previewMode.slice(1)} preview. Viewport buttons provide keyboard-accessible zoom and fit controls.`} onDoubleClick={fitPreview} onPointerDown={startPreviewPointer} onPointerMove={movePreviewPointer} onPointerUp={endPreviewPointer} onPointerCancel={endPreviewPointer} />
           <canvas ref={playbackCanvas} className="playback-canvas" width="1100" height="700" aria-hidden="true" />
           <div className="preview-status"><span>{previewMode}</span><span>{Math.round(zoom * 100)}%</span><span>{settings.outputWidth.toFixed(1)} × {settings.outputHeight.toFixed(1)} {settings.units}</span>{previewMode === 'toolpath' && currentTimings?.previewSegments ? <span>{currentTimings.previewSegments.toLocaleString()} segments</span> : null}</div>
           <div className="preview-hint">{editPlacement ? 'Drag to move · Drag corners to resize · Scroll to zoom' : previewMode === 'toolpath' ? 'Scroll to zoom · Drag to pan · Double-click to fit' : 'Preview only · Scroll to zoom · Drag to pan · Double-click to fit'}</div>
         </div> : <div className="preview-empty"><b>Toolpath preview</b><span>{documentMode ? 'Type text in the sidebar or import a DOCX / text PDF.' : 'Upload an image or SVG to generate a preview.'}</span></div>}</ImageInput></div>
-        <div className="playback">{previewMode === 'toolpath' && <div className="preview-overlays" role="group" aria-label="Toolpath overlays"><button type="button" className={showTravel ? 'selected' : ''} aria-pressed={showTravel} title="Show or hide tool-inactive travel moves" onClick={() => setShowTravel((value) => !value)}>Travel</button><button type="button" className={showEndpoints ? 'selected' : ''} aria-pressed={showEndpoints} title="Show or hide active-path start and end markers" onClick={() => setShowEndpoints((value) => !value)}>Start / end</button></div>}<div className="playback-controls"><button aria-label={playing ? 'Pause toolpath playback' : 'Play toolpath playback'} disabled={!currentPreviewTiming || previewMode !== 'toolpath'} onClick={() => setPlaying((value) => { if (!value && playbackMinuteRef.current >= playbackTotalMinutes) { playbackMinuteRef.current = 0; setPlaybackMinutes(0); playbackDrawRef.current(0); } return !value; })}>{playing ? <Pause /> : <Play />}</button><input aria-label="Toolpath playback" disabled={!currentPreviewTiming || previewMode !== 'toolpath'} type="range" min="0" max="1" step=".001" value={playbackProgress} onChange={(event) => { const next = Number(event.target.value) * playbackTotalMinutes; setPlaying(false); playbackMinuteRef.current = next; setPlaybackMinutes(next); playbackDrawRef.current(next); }} /><button aria-label="Restart toolpath playback" disabled={!currentPreviewTiming || previewMode !== 'toolpath'} onClick={() => { setPlaying(false); playbackMinuteRef.current = 0; setPlaybackMinutes(0); playbackDrawRef.current(0); }}><RotateCcw /></button><label className="playback-speed">Speed<select aria-label="Playback speed" disabled={!currentPreviewTiming || previewMode !== 'toolpath'} value={playbackSpeed} onChange={(event) => setPlaybackSpeed(Number(event.target.value))}>{[0.25, 0.5, 1, 2, 5, 10].map((speed) => <option key={speed} value={speed}>{speed}×</option>)}</select></label><span className="playback-time">{formatPlaybackClock(currentPreviewTiming ? playbackMinutes : 0)} / {formatPlaybackClock(playbackTotalMinutes)}</span></div></div>
       </section>
       <aside className="code" aria-label="G-code inspector"><div className="code-head"><h2>G-code inspector</h2><button disabled={!image || placementPending || gcodeState === 'generating'} title={preflight.status === 'blocked' ? 'Open preflight to review blocking export issues' : 'Review preflight before copying'} onClick={() => openPreflight('copy')}><Copy size={15} /> {gcodeState === 'generating' ? 'Generating…' : 'Copy'}</button></div>{currentGcode ? <><input aria-label="Search G-code" aria-describedby="gcode-search-status" placeholder="Search G-code" value={search} onChange={(event) => setSearch(event.target.value)} /><p className="code-limit" id="gcode-search-status" role="status" aria-live="polite">{gcodeLines?.summary}</p><pre aria-label="G-code search results">{gcodeLines?.lines.map((line, index) => <div key={index} className={search && line.toLowerCase().includes(search.toLowerCase()) ? 'match' : ''}><i>{String((gcodeLines?.start ?? 1) + index).padStart(4, '0')}</i>{line}</div>)}</pre></> : <div className="gcode-empty"><p>{placementPending ? 'Updating placement…' : currentJobResult ? `G-code for ${documentMode ? `page ${textPage + 1}` : 'this job'} is ready to generate on demand.` : image ? 'Toolpath is still processing or requires correction.' : documentMode ? 'Type text or import a document to prepare G-code.' : 'Import an image to prepare G-code.'}</p><button disabled={!currentJobResult || placementPending || gcodeState === 'generating'} onClick={() => requestGcode('inspect')}>{gcodeState === 'generating' ? 'Generating G-code…' : 'Open G-code inspector'}</button></div>}</aside>
     </main>
+    <section className="playback" aria-labelledby="playback-heading">
+      <div className="playback-view">
+        <h2 id="playback-heading">Playback</h2>
+        {previewMode === 'toolpath' && <div className="preview-overlays" role="group" aria-label="Toolpath overlays">
+          <button type="button" className={showTravel ? 'selected' : ''} aria-pressed={showTravel} title="Show or hide tool-inactive travel moves" onClick={() => setShowTravel((value) => !value)}>Travel</button>
+          <button type="button" className={showEndpoints ? 'selected' : ''} aria-pressed={showEndpoints} title="Show or hide active-path start and end markers" onClick={() => setShowEndpoints((value) => !value)}>Start / end</button>
+        </div>}
+      </div>
+      <div className="playback-controls">
+        <button aria-label={playing ? 'Pause toolpath playback' : 'Play toolpath playback'} disabled={!currentPreviewTiming || previewMode !== 'toolpath'} onClick={() => setPlaying((value) => {
+          if (!value && playbackMinuteRef.current >= playbackTotalMinutes) {
+            playbackMinuteRef.current = 0;
+            setPlaybackMinutes(0);
+            playbackDrawRef.current(0);
+          }
+          return !value;
+        })}>{playing ? <Pause /> : <Play />}</button>
+        <input aria-label="Toolpath playback" disabled={!currentPreviewTiming || previewMode !== 'toolpath'} type="range" min="0" max="1" step=".001" value={playbackProgress} onChange={(event) => {
+          const next = Number(event.target.value) * playbackTotalMinutes;
+          setPlaying(false);
+          playbackMinuteRef.current = next;
+          setPlaybackMinutes(next);
+          playbackDrawRef.current(next);
+        }} />
+        <button aria-label="Restart toolpath playback" disabled={!currentPreviewTiming || previewMode !== 'toolpath'} onClick={() => {
+          setPlaying(false);
+          playbackMinuteRef.current = 0;
+          setPlaybackMinutes(0);
+          playbackDrawRef.current(0);
+        }}><RotateCcw /></button>
+        <label className="playback-speed">
+          Speed
+          <select aria-label="Playback speed" disabled={!currentPreviewTiming || previewMode !== 'toolpath'} value={playbackSpeed} onChange={(event) => setPlaybackSpeed(Number(event.target.value))}>
+            {[0.25, 0.5, 1, 2, 5, 10].map((speed) => <option key={speed} value={speed}>{speed}×</option>)}
+          </select>
+        </label>
+        <span className="playback-time">{formatPlaybackClock(currentPreviewTiming ? playbackMinutes : 0)} / {formatPlaybackClock(playbackTotalMinutes)}</span>
+      </div>
+    </section>
     {reviewOpen && <PreflightDialog result={preflight} settings={settings} profile={profile} mode={mode} action={reviewAction} generating={gcodeState === 'generating'} gcodeMegabytes={currentGcode ? currentGcode.characters / 1_000_000 : null} closeButtonRef={reviewCloseButton} onClose={closePreflight} onConfirm={() => { const approvedKey = reviewKey; const approvedAction = reviewAction; closePreflight(); requestGcode(approvedAction, approvedKey, true); }} />}
-    <footer aria-label="Job status and safety">{complexity?.level === 'extreme' && approvedExtremeKey !== complexityKey && <div className="warning complexity-warning" role="alert"><AlertTriangle size={15} />This setting estimates {complexity.movements.toLocaleString()} movements and may use significant memory. Recommended: ≥ {complexity.recommendedDetail.toFixed(2)} mm.<button onClick={() => setApprovedExtremeKey(complexityKey)}>Process anyway</button></div>}{workerError && <div className="warning" role="alert"><AlertTriangle size={15} />{workerError}</div>}{copyNotice && <div className="copy-status" role="status">{copyNotice}</div>}<JobWarnings warnings={currentJobResult?.warnings ?? []} />{currentStats && currentJobResult && <div className="stats" aria-label="Toolpath statistics"><span>{currentStats.movementCount} movements</span><span>{currentStats.working} working / {currentStats.travels} travel moves</span><span>{currentStats.work.toFixed(1)} {settings.units} drawing</span><span>{currentStats.travel.toFixed(1)} {settings.units} travel</span><span>{Math.round(currentStats.travelEfficiency * 100)}% efficient · {currentStats.toolLifts} lifts</span><span title="Approximate. Controller acceleration, dwell, and custom commands may change real runtime.">Estimated time: {formatEstimatedDuration(currentStats.estimate.totalMinutes)}</span><span>X {currentStats.bounds?.minX.toFixed(1)}–{currentStats.bounds?.maxX.toFixed(1)} · Y {currentStats.bounds?.minY.toFixed(1)}–{currentStats.bounds?.maxY.toFixed(1)}</span></div>}<div className="safety"><AlertTriangle size={14} /> Always inspect G-code and verify your machine configuration. Previewing does not guarantee safe operation.<span className="footer-license">© 2026 William Xu · <a href="https://github.com/wxu2206/image-to-gcode/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a> · <a href="https://github.com/wxu2206/image-to-gcode" target="_blank" rel="noopener noreferrer">GitHub</a></span></div></footer>
+    <section className="job-status" aria-label="Job status and safety">{complexity?.level === 'extreme' && approvedExtremeKey !== complexityKey && <div className="warning complexity-warning" role="alert"><AlertTriangle size={15} />This setting estimates {complexity.movements.toLocaleString()} movements and may use significant memory. Recommended: ≥ {complexity.recommendedDetail.toFixed(2)} mm.<button onClick={() => setApprovedExtremeKey(complexityKey)}>Process anyway</button></div>}{workerError && <div className="warning" role="alert"><AlertTriangle size={15} />{workerError}</div>}{copyNotice && <div className="copy-status" role="status">{copyNotice}</div>}<JobWarnings warnings={currentJobResult?.warnings ?? []} />{currentStats && currentJobResult && <div className="stats" aria-label="Toolpath statistics"><span>{currentStats.movementCount} movements</span><span>{currentStats.working} working / {currentStats.travels} travel moves</span><span>{currentStats.work.toFixed(1)} {settings.units} drawing</span><span>{currentStats.travel.toFixed(1)} {settings.units} travel</span><span>{Math.round(currentStats.travelEfficiency * 100)}% efficient · {currentStats.toolLifts} lifts</span><span title="Approximate. Controller acceleration, dwell, and custom commands may change real runtime.">Estimated time: {formatEstimatedDuration(currentStats.estimate.totalMinutes)}</span><span>X {currentStats.bounds?.minX.toFixed(1)}–{currentStats.bounds?.maxX.toFixed(1)} · Y {currentStats.bounds?.minY.toFixed(1)}–{currentStats.bounds?.maxY.toFixed(1)}</span></div>}<div className="safety"><AlertTriangle aria-hidden="true" size={15} /><span>Always inspect G-code and verify your machine configuration. Previewing does not guarantee safe operation.</span></div></section>
   </div>;
 }
 
 initializeMonitoring();
-createRoot(document.getElementById('root')!).render(<AppErrorBoundary><App /></AppErrorBoundary>);
+createRoot(document.getElementById('root')!).render(
+  <>
+    <AppErrorBoundary><App /></AppErrorBoundary>
+    <SitePrivacy footerHost={document.getElementById('site-footer')!} bannerHost={document.getElementById('cookie-consent')!} />
+  </>,
+);

@@ -2,7 +2,7 @@
 
 > **Beta:** The main features are working, but bugs, incomplete areas, and performance issues should still be expected.
 
-A browser-based image/vector/document-to-G-code utility for CNC routers, pen plotters, and generic XY laser-style machines. Sources remain local to the browser; there is no account or backend.
+A browser-based image/vector/document-to-G-code utility for CNC routers, pen plotters, and generic XY laser-style machines. Source files stay in the browser. The converter requires no account or application backend. Optional PostHog analytics runs only after consent.
 
 Try it online: https://imagetogcode.ca/
 
@@ -26,7 +26,9 @@ npm install
 npm run dev
 ```
 
-Run quality checks with `npm test`, `npm run typecheck`, `npm run lint`, and create an optimized bundle with `npm run build`.
+Run quality checks with `npm test`, `npm run typecheck`, and `npm run lint`. Create an optimized bundle with `npm run build`.
+
+For the browser regression checks, serve the build with `npm exec vite -- preview --host 127.0.0.1 --strictPort`, then run `node scripts/workspace-smoke.mjs` in another terminal. Set `CHROMIUM` to the browser executable if it is installed under a different name.
 
 ## Architecture
 

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="How Image to G-code handles local files, browser storage, hosting and optional analytics." />
+    <link rel="canonical" href="https://imagetogcode.ca/privacy/" />
+    <link rel="stylesheet" href="/guides.css" />
+    <title>Privacy Policy | Image to G-code</title>
+  </head>
+  <body class="guide-page legal-page">
+    <nav class="guide-nav" aria-label="Site navigation">
+      <a class="legal-home" href="/">Image to G-code</a>
+      <a href="/">Back to converter</a>
+    </nav>
+    <main>
+      <h1>Privacy Policy</h1>
+      <p>Image to G-code converts artwork and text in your browser. It does not require an account.</p>
+
+      <h2>Information collected</h2>
+      <p>When you load the site, Cloudflare serves its pages and assets and may process request information such as your IP address, requested URL, browser and request time to deliver and protect the site. If you contact the project through GitHub, GitHub handles the information you submit there.</p>
+
+      <h2>Analytics and cookies</h2>
+      <p>If you accept optional analytics and the site is configured for it, PostHog receives a pageview and records actions such as choosing a workflow, importing a source type, opening preflight, copying or downloading output, and duplicating a machine profile. Events can include details such as the source type, page or warning counts, and the length of the generated output. PostHog also receives browser and device information, page and referral information, and diagnostic events for uncaught app errors. The app removes exception messages and stack data before sending those error events.</p>
+      <p>PostHog uses an anonymous identifier stored in cookies and browser storage to associate events with visits. This integration disables session replay and automatic interaction recording. Rejecting analytics keeps PostHog disabled.</p>
+
+      <h2>Error reporting</h2>
+      <p>Production builds can separately enable Sentry to diagnose application errors. When enabled, Sentry receives an error type, a generic description, a timestamp and stack positions in the site's own JavaScript bundles. The report excludes original error messages, file contents, filenames, input values and browser cookies. Sentry error reporting is off by default and is separate from the PostHog choice in Cookie Settings.</p>
+
+      <h2>Local processing and browser storage</h2>
+      <p>Images, SVGs, documents, typed text, previews and generated G-code are processed locally. The converter keeps their contents within your browser. Files you download or copy are handled by your browser and device.</p>
+      <p>The app saves job settings, custom machine profiles and some interface preferences in local storage. It stores your analytics choice separately from PostHog’s identifier. Clearing site data also clears these saved preferences.</p>
+
+      <h2>Third-party services</h2>
+      <ul>
+        <li><a href="https://www.cloudflare.com/privacypolicy/">Cloudflare</a> delivers site assets and processes hosting requests regardless of analytics consent.</li>
+        <li><a href="https://posthog.com/privacy">PostHog</a> processes optional analytics after acceptance.</li>
+        <li><a href="https://sentry.io/privacy/">Sentry</a> processes diagnostic error reports when the production site enables it.</li>
+        <li><a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a> hosts the repository and handles any information you submit there.</li>
+      </ul>
+
+      <h2>Data retention</h2>
+      <p>Local preferences stay in your browser until you clear them or your browser removes them. PostHog’s default analytics cookie lifetime is up to 365 days, subject to your browser’s limits. Imported content is kept in the active job and is not saved by the converter for later visits. Cloudflare, PostHog and Sentry handle retention under their service policies and applicable project settings. Withdrawing analytics consent stops new collection and clears the local PostHog identity and analytics storage where supported. It does not remove events already received.</p>
+
+      <h2>Your choices</h2>
+      <p>Use <a href="/?cookie-settings=1">Cookie Settings</a> to accept or reject analytics or to withdraw a previous acceptance. The converter remains available with analytics off. If the browser cannot save your choice, analytics stays off.</p>
+
+      <h2>Contact</h2>
+      <p>For general privacy questions, contact the maintainer through the <a href="https://github.com/wxu2206/image-to-gcode/issues">project’s GitHub issue tracker</a>. Issues are public. Keep personal information out of them and use <a href="https://github.com/wxu2206/image-to-gcode/security/advisories/new">GitHub’s private reporting form</a> for security vulnerabilities.</p>
+    </main>
+    <footer class="guide-nav legal-footer">
+      <small>© 2026 William Xu</small>
+      <a href="/terms/">Terms of Service</a>
+      <a href="/license/">MIT License</a>
+      <a href="/?cookie-settings=1">Cookie Settings</a>
+    </footer>
+  </body>
+</html>
