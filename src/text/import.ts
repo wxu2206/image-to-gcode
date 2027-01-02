@@ -48,6 +48,23 @@ function scanXmlTagEnd(source: string, start: number): number {
   return -1;
 }
 
+function extractXmlTextNodes(fragment: string): string {
+  let text = '';
+  let cursor = 0;
+  while (cursor < fragment.length) {
+    const tagStart = fragment.indexOf('<', cursor);
+    if (tagStart < 0) {
+      text += fragment.slice(cursor);
+      break;
+    }
+    text += fragment.slice(cursor, tagStart);
+    const tagEnd = scanXmlTagEnd(fragment, tagStart + 1);
+    if (tagEnd < 0) break;
+    cursor = tagEnd + 1;
+  }
+  return text;
+}
+
 function extractXmlElementBodies(source: string, localName: string): string[] {
   const results: string[] = [];
   const lower = localName.toLowerCase();
@@ -170,7 +187,7 @@ function extractParagraphText(body: string, onPageBreak: () => void): string {
       if (closeStart < 0) break;
       const closeEnd = body.indexOf('>', closeStart + closeToken.length);
       if (closeEnd < 0) break;
-      value += decodeXmlEntities(body.slice(tagEnd + 1, closeStart).replace(/<[^>]*>/g, ''));
+      value += decodeXmlEntities(extractXmlTextNodes(body.slice(tagEnd + 1, closeStart)));
       index = closeEnd + 1;
       continue;
     }

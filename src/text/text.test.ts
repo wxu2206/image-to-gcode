@@ -107,6 +107,13 @@ describe('local document extraction', () => {
     expect(result.warnings[0]).toContain('plain text');
   });
 
+  it('strips nested or malformed XML markup inside DOCX text runs without reassembling tags', async () => {
+    const xml = '<w:document xmlns:w="x"><w:body><w:p><w:r><w:t>Safe<w:note label="a>b"/> <scr<tag>ipt>text</w:t></w:r></w:p></w:body></w:document>';
+    const result = await extractDocx(storedZip('word/document.xml', xml));
+    expect(result.text).not.toContain('<script');
+    expect(result.text).toBe('Safe ipt>text');
+  });
+
   it('extracts text from a basic text PDF and rejects scanned/empty PDFs explicitly', async () => {
     const result = await extractPdf(plainPdf('Selectable text'));
     expect(result.text).toBe('Selectable text');
