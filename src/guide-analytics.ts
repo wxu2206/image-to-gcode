@@ -1,4 +1,4 @@
-import { readAnalyticsConsent } from './posthog';
+import { analyticsConsentKey, readAnalyticsConsent } from './posthog';
 
 const token = import.meta.env.VITE_POSTHOG_PROJECT_TOKEN as string | undefined;
 const host = import.meta.env.VITE_POSTHOG_HOST as string | undefined;
@@ -29,6 +29,14 @@ if (import.meta.env.MODE !== 'test' && token?.trim() && host?.trim() && hasConse
       before_send: (event) => event?.event === '$pageview' && hasConsent() ? event : null,
     });
     sdk.opt_in_capturing({ captureEventName: false });
+    if (typeof window !== 'undefined') {
+      window.addEventListener('storage', (event) => {
+        if ((event.key === analyticsConsentKey || event.key === null) && !hasConsent()) {
+          sdk.opt_out_capturing?.();
+          try { sdk.reset?.(true); } finally { sdk.opt_out_capturing?.(); }
+        }
+      });
+    }
   }).catch(() => {
     // An unavailable or blocked SDK must not interrupt the static guide.
   });

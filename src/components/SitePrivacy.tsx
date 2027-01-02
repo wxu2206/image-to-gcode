@@ -103,7 +103,7 @@ export function SitePrivacy({ footerHost, bannerHost }: { footerHost: HTMLElemen
           </button>
         </div>
         {settingsOpen && <p className="consent-status" role="status">{status}</p>}
-        <p>With your permission, PostHog uses cookies to measure visits and feature use and report app errors. Your source files stay in your browser. <a href="/privacy/">Privacy Policy</a></p>
+        <p>With your permission, PostHog uses cookies to measure visits and feature use. Minimal error monitoring may run separately to catch app crashes. Your source files stay in your browser. <a href="/privacy/">Privacy Policy</a></p>
         {saveFailed && <p role="alert">Your browser couldn’t save this choice. Analytics is off.</p>}
       </div>
       <div className="consent-actions">

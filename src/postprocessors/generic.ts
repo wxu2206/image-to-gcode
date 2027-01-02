@@ -20,7 +20,7 @@ export const genericPostProcessor: PostProcessor = {
       processorName: this.name,
       capabilities: this.capabilities(context.profile),
       feedMode: true,
-      safeCustomFooter: false,
+      safeCustomFooter: true,
     });
   },
 };

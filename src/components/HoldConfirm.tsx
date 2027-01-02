@@ -17,11 +17,12 @@ export function HoldConfirm({ onConfirm, onCancel }: { onConfirm: () => void; on
     <div className="placement-actions">
       <button className="hold-delete" type="button" data-holding={holding} onPointerDown={(event) => {
         if (!event.isPrimary || event.button !== 0) return;
+        window.clearTimeout(timer.current);
         event.currentTarget.setPointerCapture(event.pointerId);
         setHolding(true);
-        timer.current = window.setTimeout(onConfirm, holdMs);
+        timer.current = window.setTimeout(() => { stop(); onConfirm(); }, holdMs);
       }} onPointerMove={(event) => {
-        if (!holding) return;
+        if (timer.current === undefined) return;
         const rect = event.currentTarget.getBoundingClientRect();
         if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) stop();
       }} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop} onBlur={stop}

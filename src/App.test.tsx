@@ -285,7 +285,7 @@ describe('Preview gestures and playback layout', () => {
     vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 30, 600, 400));
     Object.defineProperty(canvas, 'setPointerCapture', { value: vi.fn(), configurable: true });
     const requestFrame = vi.spyOn(window, 'requestAnimationFrame');
-    fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 160, clientY: 150 });
+    fireEvent.pointerDown(canvas, { pointerId: 1, isPrimary: true, pointerType: 'mouse', button: 0, clientX: 160, clientY: 150 });
     expect(canvas.setPointerCapture).toHaveBeenCalledWith(1);
     expect(canvas.classList.contains('is-panning')).toBe(true);
     requestFrame.mockClear();

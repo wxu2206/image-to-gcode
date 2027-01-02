@@ -1,11 +1,14 @@
 const MAX_SOURCE_PIXELS = 48_000_000;
+const MAX_AXIS_DIMENSION = 65_535;
+const MAX_ANIMATED_FRAMES = 512;
+const MAX_AGGREGATE_FRAME_PIXELS = 96_000_000;
 const MAX_HEADER_CHUNKS = 10_000;
 const invalidImage = () => new Error('This file is not a valid or supported PNG, JPEG, or WebP image.');
 
 function checkDimensions(width: number, height: number): void {
   if (!width || !height) throw invalidImage();
-  if (width > MAX_SOURCE_PIXELS / height) {
-    throw new Error('This image has too many pixels to process safely. Resize it below 48 megapixels and try again.');
+  if (width > MAX_AXIS_DIMENSION || height > MAX_AXIS_DIMENSION || width > MAX_SOURCE_PIXELS / height) {
+    throw new Error('This image has too many pixels to process safely. Resize it below 48 megapixels (max 65,535 px per side) and try again.');
   }
 }
 
@@ -49,6 +52,8 @@ export function validateRasterHeader(bytes: Uint8Array): void {
     if (end !== bytes.length) throw invalidImage();
     let foundDimensions = false;
     let chunks = 0;
+    let frames = 0;
+    let aggregateFramePixels = 0;
     const scan = (start: number, limit: number, frame = false): void => {
       let offset = start;
       while (offset < limit) {
@@ -72,7 +77,14 @@ export function validateRasterHeader(bytes: Uint8Array): void {
           foundDimensions = true;
         } else if (text(offset, 'ANMF')) {
           if (frame || length < 16) throw invalidImage();
-          checkDimensions(le24(data + 6) + 1, le24(data + 9) + 1);
+          const frameWidth = le24(data + 6) + 1;
+          const frameHeight = le24(data + 9) + 1;
+          checkDimensions(frameWidth, frameHeight);
+          frames += 1;
+          aggregateFramePixels += frameWidth * frameHeight;
+          if (frames > MAX_ANIMATED_FRAMES || aggregateFramePixels > MAX_AGGREGATE_FRAME_PIXELS) {
+            throw new Error('This animated image has too many frames or pixels to process safely.');
+          }
           scan(data + 16, data + length, true);
         }
         offset = next;

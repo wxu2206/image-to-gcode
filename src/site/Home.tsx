@@ -1,10 +1,23 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowDownRight, ArrowRight, ArrowUpRight, Cable, Menu, X } from 'lucide-react';
 import { SitePrivacy } from '../components/SitePrivacy';
 import { ThemeToggle } from './ThemeToggle';
 import { PlotHero } from './PlotHero';
 
 const ExampleGallery = lazy(() => import('./ExampleGallery'));
+
+class GalleryErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    if (this.state.failed) {
+      return <div className="gallery-shell gallery-placeholder" role="status">
+        <h3>Examples unavailable</h3><p>Open the <a href="/workspace/">workspace</a> to try your own image, SVG or document.</p>
+      </div>;
+    }
+    return this.props.children;
+  }
+}
 
 const guides = [
   { href: '/png-to-gcode/', title: 'Raster images', text: 'Compare scanlines, outlines and grayscale engraving.' },
@@ -50,11 +63,12 @@ function GallerySlot() {
   const fallback = <div className="gallery-shell gallery-placeholder" role="status">
     <h3>Loading examples</h3><div className="gallery-pair"><div className="skeleton-lines" /><div className="skeleton-lines" /></div>
   </div>;
-  return <div ref={slot}>{activate ? <Suspense fallback={fallback}><ExampleGallery /></Suspense> : fallback}</div>;
+  return <div ref={slot}>{activate ? <GalleryErrorBoundary><Suspense fallback={fallback}><ExampleGallery /></Suspense></GalleryErrorBoundary> : fallback}</div>;
 }
 
 export function Home() {
   const [menu, setMenu] = useState(false);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   const main = useRef<HTMLElement>(null);
   useEffect(() => {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches || !main.current) return;
@@ -71,18 +85,24 @@ export function Home() {
   }, []);
 
   return <>
-    <header className="home-nav">
+    <header className="home-nav" onKeyDown={(event) => {
+      if (event.key === 'Escape' && menu) {
+        event.preventDefault();
+        setMenu(false);
+        menuTrigger.current?.focus();
+      }
+    }}>
       <div className="site-width nav-inner">
         <a className="skip-link" href="#content">Skip to content</a>
         <a className="home-brand" href="/"><Cable size={23} /> <span>Image to G-code</span></a>
-        <nav aria-label="Main navigation" id="home-menu" className={menu ? 'menu-open' : ''} onKeyDown={(event) => { if (event.key === 'Escape') setMenu(false); }}>
+        <nav aria-label="Main navigation" id="home-menu" className={menu ? 'menu-open' : ''}>
           <a href="/" aria-current="page">Home</a>
           <a href="#features" onClick={() => setMenu(false)}>Features</a>
           <a href="#documentation" onClick={() => setMenu(false)}>Documentation</a>
           <a href="#about-converter" onClick={() => setMenu(false)}>About</a>
         </nav>
         <div className="nav-actions"><ThemeToggle /><StartLink />
-          <button className="menu-trigger" type="button" aria-controls="home-menu" aria-expanded={menu} aria-label={menu ? 'Close menu' : 'Open menu'} onClick={() => setMenu((value) => !value)}>{menu ? <X size={21} /> : <Menu size={21} />}</button>
+          <button ref={menuTrigger} className="menu-trigger" type="button" aria-controls="home-menu" aria-expanded={menu} aria-label={menu ? 'Close menu' : 'Open menu'} onClick={() => setMenu((value) => !value)}>{menu ? <X size={21} /> : <Menu size={21} />}</button>
         </div>
       </div>
     </header>

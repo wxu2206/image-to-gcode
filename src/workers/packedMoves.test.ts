@@ -25,4 +25,17 @@ describe('packed worker movements', () => {
     expect(preview.totalMinutes).toBeCloseTo(13 / 60);
     expect(timedPreviewFromPacked(packed, 'low').totalMinutes).toBeCloseTo(preview.totalMinutes);
   });
+
+  it('preserves working moves and endpoints when decimating alternating single-segment strokes', () => {
+    const alternating: Move[] = [];
+    for (let i = 0; i < 45_000; i += 1) {
+      alternating.push({ command: 'G0', from: { x: i, y: 0 }, to: { x: i, y: 1 }, working: false, feed: 1200, pathId: `t${i}` });
+      alternating.push({ command: 'G1', from: { x: i, y: 1 }, to: { x: i + 0.5, y: 1 }, working: true, feed: 600, pathId: `w${i}` });
+    }
+    const preview = previewFromPacked(packMoves(alternating), 'low');
+    const working = preview.filter((move) => move.working);
+    expect(working.length).toBeGreaterThan(1_000);
+    expect(working[0].from).toEqual({ x: 0, y: 1 });
+    expect(working[working.length - 1].to).toEqual({ x: 44_999.5, y: 1 });
+  });
 });

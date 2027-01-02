@@ -12,13 +12,101 @@ export const DOCUMENT_LIMITS = {
   maxPdfTokens: 2_000_000,
   maxPdfContentReferences: 10_000,
   maxPdfCmapOperations: 250_000,
+  maxPdfCmapCharacters: 2_000_000,
   maxPdfFontReferences: 10_000,
+  maxPdfPageTreeDepth: 128,
 } as const;
 
 const decoder = new TextDecoder();
 const latinDecoder = new TextDecoder('windows-1252');
 const little16 = (data: Uint8Array, offset: number) => data[offset] | data[offset + 1] << 8;
 const little32 = (data: Uint8Array, offset: number) => (data[offset] | data[offset + 1] << 8 | data[offset + 2] << 16 | data[offset + 3] << 24) >>> 0;
+
+function decodeXmlEntities(value: string): string {
+  const named: Record<string, string> = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' };
+  return value.replace(/&#x([0-9a-f]+);|&#(\d+);|&(lt|gt|quot|apos|amp);/gi, (match, hex?: string, dec?: string, entity?: string) => {
+    if (hex !== undefined || dec !== undefined) {
+      const code = hex !== undefined ? parseInt(hex, 16) : Number(dec);
+      return Number.isInteger(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '\uFFFD';
+    }
+    return entity ? (named[entity.toLowerCase()] ?? match) : match;
+  });
+}
+
+function scanXmlTagEnd(source: string, start: number): number {
+  let quote = '';
+  for (let index = start; index < source.length; index += 1) {
+    const ch = source[index];
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return index;
+    }
+  }
+  return -1;
+}
+
+function extractXmlTextNodes(fragment: string): string {
+  let text = '';
+  let cursor = 0;
+  while (cursor < fragment.length) {
+    const tagStart = fragment.indexOf('<', cursor);
+    if (tagStart < 0) {
+      text += fragment.slice(cursor);
+      break;
+    }
+    text += fragment.slice(cursor, tagStart);
+    const tagEnd = scanXmlTagEnd(fragment, tagStart + 1);
+    if (tagEnd < 0) break;
+    cursor = tagEnd + 1;
+  }
+  return text;
+}
+
+function extractXmlElementBodies(source: string, localName: string): string[] {
+  const results: string[] = [];
+  const lower = localName.toLowerCase();
+  let index = 0;
+  while (index < source.length) {
+    const open = source.indexOf('<', index);
+    if (open < 0) break;
+    if (source[open + 1] === '/') { index = open + 2; continue; }
+    const tagEnd = scanXmlTagEnd(source, open + 1);
+    if (tagEnd < 0) break;
+    const tagHeader = source.slice(open + 1, tagEnd);
+    const selfClosing = tagHeader.trimEnd().endsWith('/');
+    const nameEnd = tagHeader.search(/[\s/]/);
+    const fullName = nameEnd < 0 ? tagHeader : tagHeader.slice(0, nameEnd);
+    const colon = fullName.indexOf(':');
+    const name = (colon >= 0 ? fullName.slice(colon + 1) : fullName).toLowerCase();
+    if (name !== lower || selfClosing) {
+      index = tagEnd + 1;
+      continue;
+    }
+    const closeToken = `</${fullName}`;
+    let search = tagEnd + 1;
+    let closeStart = -1;
+    let closeEnd = -1;
+    while (search < source.length) {
+      const candidate = source.indexOf(closeToken, search);
+      if (candidate < 0) break;
+      const after = candidate + closeToken.length;
+      const boundary = source[after];
+      if (boundary === '>' || /\s/.test(boundary ?? '')) {
+        const end = source.indexOf('>', after);
+        if (end >= 0) { closeStart = candidate; closeEnd = end; }
+        break;
+      }
+      search = after;
+    }
+    if (closeStart < 0) break;
+    results.push(source.slice(tagEnd + 1, closeStart));
+    index = closeEnd + 1;
+  }
+  return results;
+}
 
 export function documentFileKind(file: Pick<File, 'name' | 'type'>): DocumentKind | null {
   const extension = file.name.split('.').pop()?.toLowerCase();
@@ -77,6 +165,42 @@ function findEndOfCentralDirectory(bytes: Uint8Array): number {
   return -1;
 }
 
+function extractParagraphText(body: string, onPageBreak: () => void): string {
+  let value = '';
+  let index = 0;
+  while (index < body.length) {
+    const open = body.indexOf('<', index);
+    if (open < 0) break;
+    if (body[open + 1] === '/') { index = open + 2; continue; }
+    const tagEnd = scanXmlTagEnd(body, open + 1);
+    if (tagEnd < 0) break;
+    const rawHeader = body.slice(open + 1, tagEnd);
+    const selfClosing = rawHeader.trimEnd().endsWith('/');
+    const nameEnd = rawHeader.search(/[\s/]/);
+    const fullName = nameEnd < 0 ? rawHeader : rawHeader.slice(0, nameEnd);
+    const attrs = nameEnd < 0 ? '' : rawHeader.slice(nameEnd);
+    const colon = fullName.indexOf(':');
+    const local = (colon >= 0 ? fullName.slice(colon + 1) : fullName).toLowerCase();
+    if (local === 't' && !selfClosing) {
+      const closeToken = `</${fullName}`;
+      const closeStart = body.indexOf(closeToken, tagEnd + 1);
+      if (closeStart < 0) break;
+      const closeEnd = body.indexOf('>', closeStart + closeToken.length);
+      if (closeEnd < 0) break;
+      value += decodeXmlEntities(extractXmlTextNodes(body.slice(tagEnd + 1, closeStart)));
+      index = closeEnd + 1;
+      continue;
+    }
+    if (local === 'tab') value += '\t';
+    else if (local === 'lastrenderedpagebreak' || (local === 'br' && /(?:\w+:)?type\s*=\s*["']page["']/i.test(attrs))) {
+      value += PAGE_BREAK;
+      onPageBreak();
+    } else if (local === 'br' || local === 'cr') value += '\n';
+    index = tagEnd + 1;
+  }
+  return value;
+}
+
 export async function extractDocx(bytes: Uint8Array): Promise<ExtractedDocument> {
   if (bytes.length < 4 || little32(bytes, 0) !== 0x04034b50) throw new Error('This .docx is corrupt or is not an Office Open XML document.');
   const eocd = findEndOfCentralDirectory(bytes);
@@ -113,22 +237,13 @@ export async function extractDocx(bytes: Uint8Array): Promise<ExtractedDocument>
   if (!xml) throw new Error('This .docx has no main document body. It may be corrupt or use an unsupported format.');
   const source = decoder.decode(xml);
   if (/<!DOCTYPE/i.test(source)) throw new Error('This .docx contains a disallowed document type declaration.');
-  const entity = (value: string) => value.replace(/&#x([0-9a-f]+);/gi, (_, code: string) => String.fromCodePoint(parseInt(code, 16)))
-    .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
-    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
   const paragraphs: string[] = [];
   let sourcePages = 1;
-  const paragraphPattern = /<(?:[\w.-]+:)?p\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?p>/gi;
-  for (const paragraph of source.matchAll(paragraphPattern)) {
-    let value = ''; const body = paragraph[1];
-    const tokens = /<(?:[\w.-]+:)?t\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?t>|<(?:[\w.-]+:)?(tab|br|cr|lastRenderedPageBreak)\b([^>]*)\/?\s*>/gi;
-    for (const token of body.matchAll(tokens)) {
-      if (token[1] !== undefined) value += entity(token[1].replace(/<[^>]*>/g, ''));
-      else if (token[2] === 'tab') value += '\t';
-      else if (token[2] === 'lastRenderedPageBreak' || (token[2] === 'br' && /(?:\w+:)?type\s*=\s*["']page["']/i.test(token[3] ?? ''))) { value += PAGE_BREAK; sourcePages += 1; }
-      else value += '\n';
+  for (const body of extractXmlElementBodies(source, 'p')) {
+    const value = extractParagraphText(body, () => {
+      sourcePages += 1;
       if (sourcePages > DOCUMENT_LIMITS.maxPdfPages) throw new Error('This document has more than 500 source pages. Split it before importing.');
-    }
+    });
     paragraphs.push(value);
   }
   // Whitespace carries indentation, blank lines, and the complete PAGE_BREAK
@@ -139,13 +254,15 @@ export async function extractDocx(bytes: Uint8Array): Promise<ExtractedDocument>
   return { text, sourcePages, warnings: ['Imported as plain text. The selected writing font replaces document fonts; exact document formatting is not preserved.'] };
 }
 
+type PdfCmap = { map: Map<number, string>; twoByte: boolean };
 type PdfObject = { body: string; stream?: Uint8Array };
-type PdfDecodeContext = { cache: WeakMap<PdfObject, string>; inflatedBytes: number; cmapOperations: number; fontReferences: number };
+type PdfDecodeContext = { cache: WeakMap<PdfObject, string>; cmapCache: WeakMap<PdfObject, PdfCmap>; inflatedBytes: number; cmapOperations: number; cmapCharacters: number; fontReferences: number };
 
-function scanPdfObjects(bytes: Uint8Array): Map<number, PdfObject> {
+function scanPdfObjects(bytes: Uint8Array): { source: string; objects: Map<number, PdfObject> } {
   const source = latinDecoder.decode(bytes);
   const objects = new Map<number, PdfObject>();
-  const pattern = /(?:^|[\r\n])\s*(\d+)\s+(\d+)\s+obj\b/g;
+  // Use horizontal whitespace only after line breaks so newline runs cannot backtrack quadratically.
+  const pattern = /(?:^|[\r\n])[ \t\f]*(\d+)[ \t\f]+(\d+)[ \t\f]+obj\b/g;
   let previous: RegExpExecArray | null = null;
   let count = 0;
   const store = (match: RegExpExecArray, limit: number) => {
@@ -171,7 +288,7 @@ function scanPdfObjects(bytes: Uint8Array): Map<number, PdfObject> {
   }
   if (!previous) throw new Error('This PDF is corrupt or uses an unsupported object structure.');
   store(previous, source.length);
-  return objects;
+  return { source, objects };
 }
 
 async function decodedPdfStream(object: PdfObject, context: PdfDecodeContext): Promise<string> {
@@ -199,18 +316,42 @@ function refs(source: string, maximum: number = DOCUMENT_LIMITS.maxPdfObjects): 
   return result;
 }
 
+function extractBracketedBlock(source: string, openPattern: RegExp, closeToken: string): string | null {
+  const match = openPattern.exec(source);
+  if (!match) return null;
+  const start = match.index + match[0].length;
+  const end = source.indexOf(closeToken, start);
+  return end >= start ? source.slice(start, end) : null;
+}
+
+function extractDelimitedSections(source: string, startToken: string, endToken: string): string[] {
+  const sections: string[] = [];
+  let cursor = 0;
+  while (cursor < source.length) {
+    const start = source.indexOf(startToken, cursor);
+    if (start < 0) break;
+    const bodyStart = start + startToken.length;
+    const end = source.indexOf(endToken, bodyStart);
+    if (end < 0) break;
+    sections.push(source.slice(bodyStart, end));
+    cursor = end + endToken.length;
+  }
+  return sections;
+}
+
 function pageOrder(objects: Map<number, PdfObject>): number[] {
   const catalog = [...objects.entries()].find(([, object]) => /\/Type\s*\/Catalog\b/.test(object.body));
   const root = catalog?.[1].body.match(/\/Pages\s+(\d+)\s+\d+\s+R/)?.[1];
   const result: number[] = []; const visited = new Set<number>();
-  const visit = (id: number) => {
+  const visit = (id: number, depth: number) => {
+    if (depth > DOCUMENT_LIMITS.maxPdfPageTreeDepth) throw new Error('PDF page tree exceeds the safe nesting limit.');
     if (visited.has(id)) return; visited.add(id);
     const object = objects.get(id); if (!object) return;
     if (/\/Type\s*\/Page\b/.test(object.body) && !/\/Type\s*\/Pages\b/.test(object.body)) { result.push(id); return; }
-    const kids = object.body.match(/\/Kids\s*\[([\s\S]*?)\]/)?.[1];
-    if (kids) for (const child of refs(kids)) visit(child);
+    const kids = extractBracketedBlock(object.body, /\/Kids\s*\[/, ']');
+    if (kids) for (const child of refs(kids)) visit(child, depth + 1);
   };
-  if (root) visit(Number(root));
+  if (root) visit(Number(root), 0);
   if (!result.length) for (const [id, object] of objects) if (/\/Type\s*\/Page\b/.test(object.body) && !/\/Type\s*\/Pages\b/.test(object.body)) result.push(id);
   return result;
 }
@@ -225,53 +366,82 @@ function unicodeFromHex(hex: string): string {
   return String.fromCharCode(parseInt(clean, 16));
 }
 
-async function fontMaps(page: PdfObject, objects: Map<number, PdfObject>, context: PdfDecodeContext): Promise<Map<string, Map<number, string>>> {
-  let resources = page.body;
+async function parseCmapObject(cmapObject: PdfObject, context: PdfDecodeContext): Promise<PdfCmap> {
+  const cached = context.cmapCache.get(cmapObject);
+  if (cached) return cached;
+  const cmap = await decodedPdfStream(cmapObject, context);
+  const map = new Map<number, string>();
+  let twoByte = false;
+  for (const section of extractDelimitedSections(cmap, 'beginbfchar', 'endbfchar')) {
+    for (const pair of section.matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
+      context.cmapOperations += 1;
+      if (context.cmapOperations > DOCUMENT_LIMITS.maxPdfCmapOperations) throw new Error('PDF Unicode maps exceed the safe processing limit.');
+      if (pair[2].length > 4_096) throw new Error('A PDF Unicode mapping exceeds the safe processing limit.');
+      const code = parseInt(pair[1], 16);
+      const value = unicodeFromHex(pair[2]);
+      context.cmapCharacters += value.length;
+      if (context.cmapCharacters > DOCUMENT_LIMITS.maxPdfCmapCharacters) throw new Error('PDF Unicode maps exceed the safe character limit.');
+      if (code > 255) twoByte = true;
+      map.set(code, value);
+    }
+  }
+  for (const section of extractDelimitedSections(cmap, 'beginbfrange', 'endbfrange')) {
+    for (const range of section.matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
+      const from = parseInt(range[1], 16); const to = parseInt(range[2], 16); const base = parseInt(range[3], 16);
+      if (![from, to, base].every(Number.isSafeInteger) || from < 0 || to < from || to > 0xffffffff || base > 0xffff) {
+        throw new Error('A PDF Unicode map contains an invalid range.');
+      }
+      if (to - from > 2_048) throw new Error('A PDF Unicode range exceeds the safe processing limit.');
+      context.cmapOperations += to - from + 1;
+      context.cmapCharacters += to - from + 1;
+      if (context.cmapOperations > DOCUMENT_LIMITS.maxPdfCmapOperations || context.cmapCharacters > DOCUMENT_LIMITS.maxPdfCmapCharacters) {
+        throw new Error('PDF Unicode maps exceed the safe processing limit.');
+      }
+      if (to > 255) twoByte = true;
+      for (let code = from; code <= to; code += 1) map.set(code, String.fromCharCode(base + code - from));
+    }
+  }
+  const parsed: PdfCmap = { map, twoByte };
+  context.cmapCache.set(cmapObject, parsed);
+  return parsed;
+}
+
+const emptyCmap: PdfCmap = { map: new Map(), twoByte: false };
+
+async function fontMaps(page: PdfObject, objects: Map<number, PdfObject>, context: PdfDecodeContext): Promise<Map<string, PdfCmap>> {
+  const bodies: string[] = [page.body];
   let inherited = page; const seenParents = new Set<number>();
   for (let depth = 0; depth < 32; depth += 1) {
     const parentId = Number(inherited.body.match(/\/Parent\s+(\d+)\s+\d+\s+R/)?.[1]);
     if (!parentId || seenParents.has(parentId)) break;
     seenParents.add(parentId); const parent = objects.get(parentId); if (!parent) break;
-    resources += parent.body; inherited = parent;
+    bodies.push(parent.body); inherited = parent;
   }
-  const resourceRef = page.body.match(/\/Resources\s+(\d+)\s+\d+\s+R/)?.[1];
-  const inheritedResourceRef = resources.match(/\/Resources\s+(\d+)\s+\d+\s+R/)?.[1];
-  if (resourceRef || inheritedResourceRef) resources += objects.get(Number(resourceRef ?? inheritedResourceRef))?.body ?? '';
-  const fontBlock = resources.match(/\/Font\s*<<([\s\S]*?)>>/)?.[1] ?? resources;
-  const result = new Map<string, Map<number, string>>();
-  for (const match of fontBlock.matchAll(/\/([\w.+-]+)\s+(\d+)\s+\d+\s+R/g)) {
-    context.fontReferences += 1;
-    if (context.fontReferences > DOCUMENT_LIMITS.maxPdfFontReferences) throw new Error('PDF font references exceed the safe processing limit.');
-    const font = objects.get(Number(match[2])); const map = new Map<number, string>();
-    const unicodeRef = font?.body.match(/\/ToUnicode\s+(\d+)\s+\d+\s+R/)?.[1];
-    if (unicodeRef) {
-      const cmapObject = objects.get(Number(unicodeRef));
-      const cmap = cmapObject ? await decodedPdfStream(cmapObject, context) : '';
-      // Keep bfchar pairs separate from bfrange triples. A global triple regex
-      // otherwise misreads adjacent bfchar entries as descending ranges.
-      for (const section of cmap.matchAll(/begin(bfchar|bfrange)\b([\s\S]*?)end\1\b/g)) {
-        if (section[1] === 'bfchar') {
-          for (const pair of section[2].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
-            context.cmapOperations += 1;
-            if (context.cmapOperations > DOCUMENT_LIMITS.maxPdfCmapOperations) throw new Error('PDF Unicode maps exceed the safe processing limit.');
-            if (pair[2].length > DOCUMENT_LIMITS.maxExtractedCharacters * 4) throw new Error('A PDF Unicode mapping exceeds the safe processing limit.');
-            map.set(parseInt(pair[1], 16), unicodeFromHex(pair[2]));
-          }
-        } else {
-          for (const range of section[2].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
-            const from = parseInt(range[1], 16); const to = parseInt(range[2], 16); const base = parseInt(range[3], 16);
-            if (![from, to, base].every(Number.isSafeInteger) || from < 0 || to < from || to > 0xffffffff || base > 0xffff) {
-              throw new Error('A PDF Unicode map contains an invalid range.');
-            }
-            if (to - from > 2_048) throw new Error('A PDF Unicode range exceeds the safe processing limit.');
-            context.cmapOperations += to - from + 1;
-            if (context.cmapOperations > DOCUMENT_LIMITS.maxPdfCmapOperations) throw new Error('PDF Unicode maps exceed the safe processing limit.');
-            for (let code = from; code <= to; code += 1) map.set(code, String.fromCharCode(base + code - from));
-          }
-        }
-      }
+  let resourceRef: string | undefined;
+  for (const body of bodies) {
+    resourceRef = body.match(/\/Resources\s+(\d+)\s+\d+\s+R/)?.[1];
+    if (resourceRef) break;
+  }
+  if (resourceRef) {
+    const resourceObject = objects.get(Number(resourceRef));
+    if (resourceObject) bodies.push(resourceObject.body);
+  }
+  let fontBlock: string | null = null;
+  for (const body of bodies) {
+    fontBlock = extractBracketedBlock(body, /\/Font\s*<</, '>>');
+    if (fontBlock !== null) break;
+  }
+  const scanSources = fontBlock !== null ? [fontBlock] : bodies;
+  const result = new Map<string, PdfCmap>();
+  for (const source of scanSources) {
+    for (const match of source.matchAll(/\/([\w.+-]+)\s+(\d+)\s+\d+\s+R/g)) {
+      context.fontReferences += 1;
+      if (context.fontReferences > DOCUMENT_LIMITS.maxPdfFontReferences) throw new Error('PDF font references exceed the safe processing limit.');
+      const font = objects.get(Number(match[2]));
+      const unicodeRef = font?.body.match(/\/ToUnicode\s+(\d+)\s+\d+\s+R/)?.[1];
+      const cmapObject = unicodeRef ? objects.get(Number(unicodeRef)) : undefined;
+      result.set(match[1], cmapObject ? await parseCmapObject(cmapObject, context) : emptyCmap);
     }
-    result.set(match[1], map);
   }
   return result;
 }
@@ -315,10 +485,11 @@ export function tokenizePdfContent(source: string, maximumTokens: number = DOCUM
   return tokens;
 }
 
-function decodePdfBytes(bytes: number[], map: Map<number, string> | undefined, maximum: number): string {
-  if (map?.size) {
+function decodePdfBytes(bytes: number[], cmap: PdfCmap | undefined, maximum: number): string {
+  if (cmap && cmap.map.size) {
+    const map = cmap.map;
     let result = '';
-    const twoByte = [...map.keys()].some((key) => key > 255);
+    const twoByte = cmap.twoByte;
     for (let index = 0; index < bytes.length; index += twoByte ? 2 : 1) {
       const code = twoByte ? (bytes[index] << 8) | (bytes[index + 1] ?? 0) : bytes[index];
       const value = map.get(code) ?? '\uFFFD';
@@ -335,17 +506,30 @@ function decodePdfBytes(bytes: number[], map: Map<number, string> | undefined, m
   return latinDecoder.decode(new Uint8Array(bytes));
 }
 
-function extractContentText(content: string, maps: Map<string, Map<number, string>>, budget: { remaining: number }): string {
+function extractContentText(content: string, maps: Map<string, PdfCmap>, budget: { remaining: number }): string {
   const tokens = tokenizePdfContent(content, budget.remaining); const stack: PdfToken[] = [];
   budget.remaining -= tokens.length;
   let text = ''; let font = ''; let inText = false; let array: PdfToken[] | null = null;
   const newline = () => { if (text && !text.endsWith('\n')) text += '\n'; };
   const append = (token: PdfToken | undefined) => { if (token?.kind === 'string') text += decodePdfBytes(token.bytes, maps.get(font), DOCUMENT_LIMITS.maxExtractedCharacters - text.length); };
+  const pushStack = (token: PdfToken) => {
+    stack.push(token);
+    if (stack.length > 500) stack.splice(0, stack.length - 100);
+  };
   for (const token of tokens) {
     if (token.kind === 'array-start') { array = []; continue; }
-    if (token.kind === 'array-end') { stack.push(...(array ?? []), { kind: 'word', value: '__array__' }); array = null; continue; }
+    if (token.kind === 'array-end') {
+      if (array) {
+        // Retain only the trailing window of oversized arrays to avoid stack overflows.
+        const start = array.length > 500 ? array.length - 500 : 0;
+        for (let index = start; index < array.length; index += 1) pushStack(array[index]);
+      }
+      pushStack({ kind: 'word', value: '__array__' });
+      array = null;
+      continue;
+    }
     if (array) { array.push(token); continue; }
-    if (token.kind !== 'word' || !['BT','ET','Tf','Tj','TJ',"'",'"','T*','Td','TD'].includes(token.value)) { stack.push(token); if (stack.length > 500) stack.splice(0, stack.length - 100); continue; }
+    if (token.kind !== 'word' || !['BT','ET','Tf','Tj','TJ',"'",'"','T*','Td','TD'].includes(token.value)) { pushStack(token); continue; }
     const operator = token.value;
     if (operator === 'BT') { inText = true; stack.length = 0; continue; }
     if (operator === 'ET') { if (inText) newline(); inText = false; stack.length = 0; continue; }
@@ -361,12 +545,25 @@ function extractContentText(content: string, maps: Map<string, Map<number, strin
   return text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+function scanPdfTrailers(source: string): string {
+  const sections: string[] = [];
+  const pattern = /trailer\s*<</g;
+  for (let match = pattern.exec(source); match; match = pattern.exec(source)) {
+    const start = match.index + match[0].length;
+    const end = source.indexOf('>>', start);
+    if (end < 0) break;
+    sections.push(source.slice(start, end));
+    pattern.lastIndex = end + 2;
+  }
+  return sections.join('\n');
+}
+
 export async function extractPdf(bytes: Uint8Array): Promise<ExtractedDocument> {
   const header = latinDecoder.decode(bytes.slice(0, 1024));
   if (!header.includes('%PDF-')) throw new Error('This file is not a valid PDF.');
-  const objects = scanPdfObjects(bytes);
-  const decodeContext: PdfDecodeContext = { cache: new WeakMap(), inflatedBytes: 0, cmapOperations: 0, fontReferences: 0 };
-  const trailer = latinDecoder.decode(bytes).match(/trailer\s*<<([\s\S]*?)>>/g)?.join('\n') ?? '';
+  const { source, objects } = scanPdfObjects(bytes);
+  const decodeContext: PdfDecodeContext = { cache: new WeakMap(), cmapCache: new WeakMap(), inflatedBytes: 0, cmapOperations: 0, cmapCharacters: 0, fontReferences: 0 };
+  const trailer = scanPdfTrailers(source);
   if (/\/Encrypt\b/.test(trailer) || [...objects.values()].some((object) => /\/Encrypt\b/.test(object.body))) throw new Error('Encrypted or password-protected PDFs cannot be imported. Remove encryption and try again.');
   // PDF 1.5+ commonly packs page, resource, and font dictionaries into object
   // streams. Expand those bounded dictionaries; stream objects themselves are

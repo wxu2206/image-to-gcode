@@ -1,6 +1,7 @@
 import { classifyMovementCount } from './complexity';
 import type { ToolpathStats } from './gcode';
 import { configurationErrors, profileErrors, profileWarnings, profiles } from './machine';
+import { quantizeMachineNumber } from './numberFormat';
 import type { MachineProfile, Point, Settings } from './types';
 import { getPostProcessor } from '../postprocessors/registry';
 
@@ -131,7 +132,7 @@ export function buildPreflight(input: PreflightInput): PreflightResult {
   const toolErrors = profileConfiguration.filter((message) => /tool-(?:on|off)/i.test(message));
   const generalErrors = [...configured, ...profileConfiguration].filter((message) => (
     !isFeedError(message)
-    && !(profile.kind === 'cnc' && isZError(message))
+    && !(capabilities?.requiresSafeZ && isZError(message))
     && !/tool-(?:on|off)/i.test(message)
   ));
 
@@ -200,7 +201,14 @@ export function buildPreflight(input: PreflightInput): PreflightResult {
   if (capabilities?.requiresSafeZ) {
     const minimumZ = bounds?.minZ;
     const maximumZ = bounds?.maxZ;
-    const tolerance = Number.isInteger(settings.precision) && settings.precision >= 0 ? 0.5 * 10 ** -settings.precision : 0;
+    const validPrecision = Number.isInteger(settings.precision) && settings.precision >= 0 && settings.precision <= 8;
+    const expectedSafeZ = validPrecision && Number.isFinite(settings.safeZ)
+      ? quantizeMachineNumber(settings.safeZ, settings.precision)
+      : settings.safeZ;
+    const expectedMaxDepth = validPrecision && Number.isFinite(settings.maxDepth)
+      ? quantizeMachineNumber(settings.maxDepth, settings.precision)
+      : settings.maxDepth;
+    const zEpsilon = Math.max(Number.EPSILON * 4 * Math.max(1, Math.abs(settings.safeZ), Math.abs(settings.maxDepth)), 1e-12);
     const workingMinimumZ = canonical?.diagnostics?.minWorkingZ;
     const workingMaximumZ = canonical?.diagnostics?.maxWorkingZ;
     const missingWorkingZ = canonical?.diagnostics?.missingCncWorkingZCount ?? 0;
@@ -208,11 +216,11 @@ export function buildPreflight(input: PreflightInput): PreflightResult {
       && (missingWorkingZ > 0
         || workingMinimumZ === null || workingMinimumZ === undefined
         || workingMaximumZ === null || workingMaximumZ === undefined
-        || workingMinimumZ < settings.maxDepth - tolerance
-        || workingMaximumZ > tolerance);
+        || workingMinimumZ < expectedMaxDepth - zEpsilon
+        || workingMaximumZ > zEpsilon);
     const canonicalZInvalid = minimumZ === null || maximumZ === null
       || minimumZ === undefined || maximumZ === undefined
-      || minimumZ < settings.maxDepth - tolerance || maximumZ > settings.safeZ + tolerance;
+      || minimumZ < expectedMaxDepth - zEpsilon || maximumZ > expectedSafeZ + zEpsilon;
     const zMessage = canonicalZInvalid && minimumZ !== null && maximumZ !== null && minimumZ !== undefined && maximumZ !== undefined
       ? `Canonical Z range ${amount(minimumZ)}–${amount(maximumZ)} ${settings.units} exceeds configured depth ${amount(settings.maxDepth)} to safe Z ${amount(settings.safeZ)}.`
       : 'Canonical CNC movements do not provide a complete finite Z range.';

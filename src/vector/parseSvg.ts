@@ -50,7 +50,9 @@ function svgLength(value: string | null, fallback?: number): number {
             : unit === 'pc' ? 16
               : null;
   if (factor === null) throw new Error(`Unsupported SVG dimension unit “${unit || value}”.`);
-  return amount * factor;
+  const scaled = amount * factor;
+  if (!Number.isFinite(scaled)) throw new Error('SVG contains a non-finite dimension.');
+  return scaled;
 }
 
 function svgOpacity(value: string | null, fallback: number): number {
@@ -74,7 +76,11 @@ function parseViewBox(value: string | null): ViewBox | null {
 
 function viewBoxMatrix(viewBox: ViewBox, width: number, height: number, preserve: string | null, warn: (message: string) => void): AffineMatrix {
   const value = preserve?.trim() || 'xMidYMid meet';
-  if (value === 'none') return [width / viewBox.width, 0, 0, height / viewBox.height, -viewBox.minX * width / viewBox.width, -viewBox.minY * height / viewBox.height];
+  if (value === 'none') {
+    const matrix: AffineMatrix = [width / viewBox.width, 0, 0, height / viewBox.height, -viewBox.minX * width / viewBox.width, -viewBox.minY * height / viewBox.height];
+    if (!matrix.every(Number.isFinite)) throw new Error('SVG viewBox transform is non-finite.');
+    return matrix;
+  }
   const match = /^(xMin|xMid|xMax)(YMin|YMid|YMax)(?:\s+(meet|slice))?$/.exec(value);
   if (!match) {
     warn(`Unsupported preserveAspectRatio “${value}”; default xMidYMid meet was used.`);
@@ -87,7 +93,9 @@ function viewBoxMatrix(viewBox: ViewBox, width: number, height: number, preserve
   const drawnHeight = viewBox.height * scale;
   const alignX = match[1] === 'xMin' ? 0 : match[1] === 'xMid' ? (width - drawnWidth) / 2 : width - drawnWidth;
   const alignY = match[2] === 'YMin' ? 0 : match[2] === 'YMid' ? (height - drawnHeight) / 2 : height - drawnHeight;
-  return [scale, 0, 0, scale, alignX - viewBox.minX * scale, alignY - viewBox.minY * scale];
+  const matrix: AffineMatrix = [scale, 0, 0, scale, alignX - viewBox.minX * scale, alignY - viewBox.minY * scale];
+  if (!matrix.every(Number.isFinite)) throw new Error('SVG viewBox transform is non-finite.');
+  return matrix;
 }
 
 function rootViewport(root: Element, warn: (message: string) => void): { width: number; height: number; matrix: AffineMatrix } {
@@ -107,7 +115,7 @@ function rootViewport(root: Element, warn: (message: string) => void): { width: 
     else if (width === null && height !== null) width = height * viewBox.width / viewBox.height;
     else if (height === null && width !== null) height = width * viewBox.height / viewBox.width;
   }
-  if (width === null || height === null) throw new Error('SVG requires a valid viewBox or finite width and height.');
+  if (width === null || height === null || !Number.isFinite(width) || !Number.isFinite(height)) throw new Error('SVG requires a valid viewBox or finite width and height.');
   if (width <= 0 || height <= 0) throw new Error('SVG dimensions must be greater than zero.');
   return { width, height, matrix: viewBox ? viewBoxMatrix(viewBox, width, height, root.getAttribute('preserveAspectRatio'), warn) : IDENTITY_MATRIX };
 }
@@ -119,8 +127,10 @@ function nestedViewport(element: Element, warn: (message: string) => void): Affi
   if (!viewBox) return [1, 0, 0, 1, x, y];
   const width = element.hasAttribute('width') ? svgLength(element.getAttribute('width')) : viewBox.width;
   const height = element.hasAttribute('height') ? svgLength(element.getAttribute('height')) : viewBox.height;
-  if (width <= 0 || height <= 0) throw new Error('Nested SVG dimensions must be greater than zero.');
-  return multiplyAffine([1, 0, 0, 1, x, y], viewBoxMatrix(viewBox, width, height, element.getAttribute('preserveAspectRatio'), warn));
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) throw new Error('Nested SVG dimensions must be greater than zero.');
+  const matrix = multiplyAffine([1, 0, 0, 1, x, y], viewBoxMatrix(viewBox, width, height, element.getAttribute('preserveAspectRatio'), warn));
+  if (!matrix.every(Number.isFinite)) throw new Error('Nested SVG transform is non-finite.');
+  return matrix;
 }
 
 function parsePoints(value: string | null, maximumPoints: number): VectorPoint[] {
@@ -287,6 +297,7 @@ export function parseSvgText(source: string, limits: VectorParseLimits = DEFAULT
     try {
       if (!entry.root && name === 'svg') matrix = multiplyAffine(matrix, nestedViewport(element, warn));
       matrix = multiplyAffine(matrix, parseSvgTransform(element.getAttribute('transform')));
+      if (!matrix.every(Number.isFinite)) throw new Error('SVG transforms produce non-finite matrix values.');
     } catch (error) {
       warn(error instanceof Error ? `${error.message} Affected SVG geometry was ignored.` : 'Malformed SVG transform ignored.');
       continue;
@@ -325,6 +336,9 @@ export function parseSvgText(source: string, limits: VectorParseLimits = DEFAULT
           if (budget.commands > limits.maxPathCommands || budget.segments > limits.maxSegments) throw new Error('SVG vector segment limit exceeded. Simplify the SVG and try again.');
         } else if (hasStroke && hasFill) {
           warn('SVG fills are not hatched; stroked geometry was imported as centerlines.');
+        }
+        if (paths.length + nextPaths.length > limits.maxNodes) {
+          throw new Error('SVG path count limit exceeded. Simplify the SVG and try again.');
         }
         for (const path of nextPaths) paths.push({ ...path, transform: matrix, ...(hasStroke ? { strokeWidth: ownPaint.strokeWidth } : {}) });
       } catch (error) {

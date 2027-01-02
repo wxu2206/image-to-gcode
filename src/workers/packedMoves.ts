@@ -78,6 +78,15 @@ function previewRangesFromPacked(packed: PackedMoves, quality: PreviewQuality, o
     }
   }
   const protectedEnds = new Set<number>([packed.count - 1]);
+  let firstWorking = -1;
+  let lastWorking = -1;
+  for (let index = 0; index < packed.count; index += 1) {
+    if (!(packed.flags[index] & WORKING)) continue;
+    if (firstWorking === -1) firstWorking = index;
+    lastWorking = index;
+  }
+  if (firstWorking !== -1) protectedEnds.add(firstWorking);
+  if (lastWorking !== -1) protectedEnds.add(lastWorking);
   for (const { index, coordinate } of extrema) {
     if (!Number.isFinite(coordinate)) continue;
     protectedEnds.add(index);
@@ -111,10 +120,27 @@ function previewRangesFromPacked(packed: PackedMoves, quality: PreviewQuality, o
   }
   onProgress?.(packed.count, packed.count);
   if (preview.length <= budget) return preview;
-  const limited: PreviewRange[] = [];
-  const visualStride = Math.ceil(preview.length / (budget - protectedEnds.size));
+  // Sample working and travel moves independently so an even stride can never
+  // alias onto only travel moves in alternating single-segment jobs.
+  let workingTotal = 0;
+  let travelTotal = 0;
   for (let index = 0; index < preview.length; index += 1) {
-    if (index % visualStride === 0 || protectedEnds.has(preview[index].endIndex)) limited.push(preview[index]);
+    if (preview[index].move.working) workingTotal += 1;
+    else travelTotal += 1;
+  }
+  const available = Math.max(1, budget - protectedEnds.size);
+  const workingBudget = workingTotal === 0 ? 0 : Math.max(1, Math.round(available * (workingTotal / preview.length)));
+  const travelBudget = travelTotal === 0 ? 0 : Math.max(1, available - workingBudget);
+  const workingStride = workingTotal > 0 ? Math.max(1, Math.ceil(workingTotal / workingBudget)) : 1;
+  const travelStride = travelTotal > 0 ? Math.max(1, Math.ceil(travelTotal / travelBudget)) : 1;
+  const limited: PreviewRange[] = [];
+  let workingSeen = 0;
+  let travelSeen = 0;
+  for (let index = 0; index < preview.length; index += 1) {
+    const item = preview[index];
+    const isWorking = item.move.working;
+    const keepByStride = isWorking ? (workingSeen++ % workingStride === 0) : (travelSeen++ % travelStride === 0);
+    if (keepByStride || protectedEnds.has(item.endIndex)) limited.push(item);
   }
   return limited;
 }

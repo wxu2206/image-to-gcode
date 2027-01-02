@@ -81,7 +81,7 @@ function assertToolpath(toolpath: Toolpath): void {
 
 function assertConfiguration(settings: Settings, profile: MachineProfile): void {
   const errors = [...configurationErrors(settings, profile.kind), ...canonicalProfileErrors(profile)];
-  if (profile.kind === 'cnc' && Number.isFinite(profile.passDepth)) {
+  if (profile.kind === 'cnc' && settings.passes > 1 && Number.isFinite(profile.passDepth)) {
     const passDepth = fromMillimetres(profile.passDepth, settings.units);
     if (quantizeMachineNumber(passDepth, settings.precision) <= 0) errors.push('Machine profile pass depth rounds to zero at the selected precision.');
   }
@@ -109,7 +109,10 @@ function buildCanonicalMovements(toolpath: Toolpath, settings: Settings, profile
     outsidePaths.add(id);
     (start ? outsideStarts : outsideExtents).add(id);
   };
-  let current: Point = profile.kind === 'cnc' ? { x: 0, y: 0 } : { x: 0, y: 0 };
+  let current: Point = { x: 0, y: 0 };
+  // Never assume the physical toolhead starts parked at machine X0 Y0.
+  let positionedXY = false;
+  const effectivePasses = profile.kind === 'cnc' ? settings.passes : 1;
   const xScale = settings.outputWidth / toolpath.width;
   const yScale = settings.outputHeight / toolpath.height;
 
@@ -126,17 +129,19 @@ function buildCanonicalMovements(toolpath: Toolpath, settings: Settings, profile
 
   let pointTotal = 0;
   for (const path of toolpath.paths) {
-    const repeats = path.kind === 'work' ? settings.passes : 1;
+    const repeats = path.kind === 'work' ? effectivePasses : 1;
     pointTotal += Math.max(0, path.points.length - 1) * repeats;
   }
   let pointDone = 0;
 
   const addMove = (command: Move['command'], rawTarget: Point, working: boolean, feed: number, pathId?: string, zOnly = false) => {
     const target = quantizePoint(rawTarget, settings);
-    if (isSamePoint(current, target)) return;
+    const mustPositionXY = !zOnly && !positionedXY;
+    if (!mustPositionXY && isSamePoint(current, target)) return;
     const move: Move = { command, from: current, to: target, working, feed: quantizeMachineNumber(feed, settings.precision), pathId, ...(zOnly ? { zOnly: true } : {}) };
     moves.push(move);
     current = target;
+    if (!zOnly) positionedXY = true;
   };
 
   const liftToSafeZ = (pathId?: string) => {
@@ -167,7 +172,7 @@ function buildCanonicalMovements(toolpath: Toolpath, settings: Settings, profile
       continue;
     }
 
-    for (let pass = 0; pass < settings.passes; pass += 1) {
+    for (let pass = 0; pass < effectivePasses; pass += 1) {
       if (profile.kind === 'cnc') liftToSafeZ(path.id);
       addMove('G0', { ...start, z: profile.kind === 'cnc' ? settings.safeZ : undefined }, false, settings.travel, path.id);
       const fullDepth = Math.max(settings.maxDepth, settings.workZ - pass * passDepth);
@@ -257,8 +262,11 @@ export function statistics(
   const copyPoint = (point: Point): Point => ({ x: point.x, y: point.y, ...(point.z === undefined ? {} : { z: point.z }) });
   const start = moves.length > 0 && finitePoint(moves[0].from) ? copyPoint(moves[0].from) : null;
   const end = moves.length > 0 && finitePoint(moves[moves.length - 1].to) ? copyPoint(moves[moves.length - 1].to) : null;
-  const safeZTolerance = safety && Number.isInteger(safety.precision) && safety.precision >= 0
-    ? 0.5 * 10 ** -safety.precision
+  const expectedSafeZ = safety && Number.isFinite(safety.safeZ) && Number.isInteger(safety.precision) && safety.precision >= 0 && safety.precision <= 8
+    ? quantizeMachineNumber(safety.safeZ, safety.precision)
+    : safety?.safeZ ?? 0;
+  const safeZTolerance = safety && Number.isFinite(safety.safeZ)
+    ? Math.max(Number.EPSILON * 4 * Math.max(1, Math.abs(safety.safeZ)), 1e-12)
     : 0;
 
   const includePoint = (point: Point, bounds: Bounds) => {
@@ -289,8 +297,8 @@ export function statistics(
     if (safety?.machineKind === 'cnc' && move.command === 'G0' && xyChanges) {
       const atSafeZ = move.from.z !== undefined && move.to.z !== undefined
         && Number.isFinite(move.from.z) && Number.isFinite(move.to.z)
-        && Math.abs(move.from.z - safety.safeZ) <= safeZTolerance
-        && Math.abs(move.to.z - safety.safeZ) <= safeZTolerance;
+        && Math.abs(move.from.z - expectedSafeZ) <= safeZTolerance
+        && Math.abs(move.to.z - expectedSafeZ) <= safeZTolerance;
       if (!atSafeZ) unsafeCncRapidCount += 1;
     }
     if (safety?.machineKind === 'cnc' && move.working) {

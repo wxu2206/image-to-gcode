@@ -1,4 +1,4 @@
-import { formatMachineNumber } from '../core/numberFormat';
+import { formatMachineNumber, quantizeMachineNumber } from '../core/numberFormat';
 import type { MachineProfile, Move, Settings } from '../core/types';
 import type { MachineCapabilities, PostProcessorContext, ValidationFinding } from './types';
 
@@ -25,22 +25,29 @@ function coordinates(move: Move, settings: Settings): string {
   return `X${formatMachineNumber(move.to.x, settings.precision)} Y${formatMachineNumber(move.to.y, settings.precision)}${move.to.z === undefined ? '' : ` Z${formatMachineNumber(move.to.z, settings.precision)}`}`;
 }
 
+function stripGcodeComments(line: string): string {
+  const withoutParens = line.replace(/\([^)]*\)/g, ' ');
+  const semicolon = withoutParens.indexOf(';');
+  return semicolon === -1 ? withoutParens : withoutParens.slice(0, semicolon);
+}
+
 function splitFooter(profile: MachineProfile, safe: boolean): { beforeShutdown: string[]; terminal: string[] } {
   const lines = commandLines(profile.footer);
   if (!safe) return { beforeShutdown: [], terminal: lines };
   const terminal: string[] = [];
   const beforeShutdown: string[] = [];
-  for (const line of lines) (/^(?:N\d+\s*)?(?:M0?2|M30)(?=\s|$|[;(])/i.test(line) ? terminal : beforeShutdown).push(line);
+  for (const line of lines) (/(?:^|\s)(?:M0?2|M30)(?=\s|$)/i.test(stripGcodeComments(line)) ? terminal : beforeShutdown).push(line);
   return { beforeShutdown, terminal };
 }
 
 function assertSafeZ(moves: readonly Move[], settings: Settings): void {
-  const tolerance = 0.5 * 10 ** -settings.precision;
+  const expectedSafeZ = quantizeMachineNumber(settings.safeZ, settings.precision);
+  const tolerance = Math.max(Number.EPSILON * 4 * Math.max(1, Math.abs(settings.safeZ)), 1e-12);
   for (const move of moves) {
     if (move.command !== 'G0' || move.zOnly || (move.from.x === move.to.x && move.from.y === move.to.y)) continue;
     if (move.from.z === undefined || move.to.z === undefined
-      || Math.abs(move.from.z - settings.safeZ) > tolerance
-      || Math.abs(move.to.z - settings.safeZ) > tolerance) {
+      || Math.abs(move.from.z - expectedSafeZ) > tolerance
+      || Math.abs(move.to.z - expectedSafeZ) > tolerance) {
       throw new Error('CNC post-processor rejected an XY rapid that is not fully retracted to safe Z.');
     }
   }
@@ -88,6 +95,9 @@ export function serializeLinearMoves(moves: readonly Move[], context: PostProces
     else emitCustom(profile.toolOff, 'off');
     reassertModes();
     const feed = move.feed ?? (move.working ? settings.feed : settings.travel);
+    if (!move.zOnly && (!Number.isFinite(feed) || feed <= 0)) {
+      throw new Error('Post-processor received a canonical movement with an invalid feed rate.');
+    }
     lines.push(move.zOnly
       ? `${move.command} ${coordinates(move, settings)}`
       : `${move.command} ${coordinates(move, settings)} F${formatMachineNumber(feed, settings.precision)}`);

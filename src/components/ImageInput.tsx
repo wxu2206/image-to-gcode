@@ -9,13 +9,14 @@ type ImageInputProps = {
   children?: ReactNode;
   sourceType?: 'artwork' | 'document';
   browseOnClick?: boolean;
+  clearErrorKey?: number;
 };
 
 function containsFiles(event: globalThis.DragEvent | DragEvent) {
   return Array.from(event.dataTransfer?.types ?? []).includes('Files');
 }
 
-export function ImageInput({ onFile, variant, children, sourceType = 'artwork', browseOnClick = !children }: ImageInputProps) {
+export function ImageInput({ onFile, variant, children, sourceType = 'artwork', browseOnClick = !children, clearErrorKey }: ImageInputProps) {
   const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -31,6 +32,10 @@ export function ImageInput({ onFile, variant, children, sourceType = 'artwork', 
     dragDepth.current = 0;
     return () => { acceptRequest.current += 1; };
   }, [sourceType]);
+
+  useEffect(() => {
+    if (clearErrorKey !== undefined && clearErrorKey > 0) setError(null);
+  }, [clearErrorKey]);
 
   useEffect(() => {
     const preventFileNavigation = (event: globalThis.DragEvent) => {
@@ -85,6 +90,7 @@ export function ImageInput({ onFile, variant, children, sourceType = 'artwork', 
     if (!dragDepth.current) setDragActive(false);
   };
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!containsFiles(event)) return;
     event.preventDefault();
     event.stopPropagation();
     void accept(event.dataTransfer.files);
@@ -95,5 +101,5 @@ export function ImageInput({ onFile, variant, children, sourceType = 'artwork', 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); inputRef.current?.click(); }
   };
-  return <div className="drop-container"><div role={browseOnClick ? 'button' : undefined} tabIndex={browseOnClick ? 0 : undefined} className={`drop ${dragActive ? 'drag-active' : ''} ${children ? 'has-content' : ''}`} onClick={browseOnClick ? (event)=>{if(event.target!==inputRef.current)inputRef.current?.click()} : undefined} onKeyDown={browseOnClick ? onKeyDown : undefined} onDragEnter={onDragEnter} onDragOver={(event)=>event.preventDefault()} onDragLeave={onDragLeave} onDrop={onDrop} aria-busy={busy}>{children ?? <><Upload aria-hidden="true" size={34}/><b>{busy ? 'Loading file…' : sourceType === 'document' ? 'Drop a DOCX or text PDF, or type text in the sidebar' : 'Drop an image or SVG, or click to browse'}</b><span>{sourceType === 'document' ? 'DOCX or text-based PDF — extracted locally in your browser' : 'PNG, JPEG, WebP, or SVG — processed entirely in your browser'}</span></>}{input}</div>{error&&<span className="drop-error" role="alert">{error}</span>}</div>;
+  return <div className="drop-container"><div role={browseOnClick ? 'button' : undefined} tabIndex={browseOnClick ? 0 : undefined} className={`drop ${dragActive ? 'drag-active' : ''} ${children ? 'has-content' : ''}`} onClick={browseOnClick ? (event)=>{if(event.target!==inputRef.current)inputRef.current?.click()} : undefined} onKeyDown={browseOnClick ? onKeyDown : undefined} onDragEnter={onDragEnter} onDragOver={(event)=>{if(containsFiles(event))event.preventDefault()}} onDragLeave={onDragLeave} onDrop={onDrop} aria-busy={busy}>{children ?? <><Upload aria-hidden="true" size={34}/><b>{busy ? 'Loading file…' : sourceType === 'document' ? 'Drop a DOCX or text PDF, or type text in the sidebar' : 'Drop an image or SVG, or click to browse'}</b><span>{sourceType === 'document' ? 'DOCX or text-based PDF — extracted locally in your browser' : 'PNG, JPEG, WebP, or SVG — processed entirely in your browser'}</span></>}{input}</div>{error&&<span className="drop-error" role="alert">{error}</span>}</div>;
 }

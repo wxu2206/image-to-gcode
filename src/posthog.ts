@@ -55,8 +55,16 @@ export async function applyAnalyticsConsent(choice: AnalyticsConsent | null): Pr
   }
 
   const token = import.meta.env.VITE_POSTHOG_PROJECT_TOKEN?.trim();
-  const host = import.meta.env.VITE_POSTHOG_HOST?.trim();
-  if (import.meta.env.MODE === 'test' || !token || !host) return;
+  const rawHost = import.meta.env.VITE_POSTHOG_HOST?.trim();
+  if (import.meta.env.MODE === 'test' || !token || !rawHost) return;
+  let host: string;
+  try {
+    const parsed = new URL(rawHost);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port || parsed.search || parsed.hash) return;
+    host = parsed.origin;
+  } catch {
+    return;
+  }
   if (sdk) {
     enableAnalytics();
     return;
@@ -79,15 +87,18 @@ export async function applyAnalyticsConsent(choice: AnalyticsConsent | null): Pr
       disable_surveys: true,
       disable_conversations: true,
       disable_product_tours: true,
+      disable_external_dependency_loading: true,
+      advanced_disable_flags: true,
       capture_exceptions: true,
       before_send: (event) => {
         if (!event || !canCapture()) return null;
         // Exception text and raw stack data can contain filenames or input fragments.
         if (event.event === '$exception') {
-          for (const key of Object.keys(event.properties)) {
-            if (key.startsWith('$exception_')) delete event.properties[key];
+          const properties = event.properties ?? (event.properties = {});
+          for (const key of Object.keys(properties)) {
+            if (key.startsWith('$exception_')) delete properties[key];
           }
-          event.properties.$exception_list = [{ type: 'Error', value: 'Unhandled converter exception' }];
+          properties.$exception_list = [{ type: 'Error', value: 'Unhandled converter exception' }];
         }
         return event;
       },

@@ -93,4 +93,10 @@ describe('physical SVG curve flattening', () => {
     expect(loop.points[0]).toEqual(loop.points[loop.points.length - 1]);
     expect(optimizeToolpath(flattened, settings).toolpath).toEqual(result);
   });
+
+  it('does not explode collinear curves at huge coordinates into excessive segments', () => {
+    const huge = source('<path d="M 5e307 2 Q 5e307 3 5e307 4"/>', 1, 1);
+    const result = flattenVectorDocument(huge, { ...settings, outputWidth: 1, outputHeight: 1 });
+    expect(result.flattenedPoints).toBeLessThan(10);
+  });
 });

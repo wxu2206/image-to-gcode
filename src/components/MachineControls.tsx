@@ -56,7 +56,7 @@ export function MachineControls({ settings, profile, rasterSource, onSetting, on
         {capabilities.requiresSafeZ && <label>Pass count<NumberInput min="1" step="1" value={settings.passes} onValue={(value) => onSetting('passes', value)} /></label>}
         {capabilities.requiresSafeZ && <label>Safe Z<NumberInput min="0" step="0.1" value={settings.safeZ} onValue={(value) => onSetting('safeZ', value)} /></label>}
         {capabilities.requiresSafeZ && <label>Maximum depth<NumberInput max="0" step="0.1" value={settings.maxDepth} onValue={(value) => onSetting('maxDepth', value)} /></label>}
-        {capabilities.requiresSafeZ && <label>Pass depth<NumberInput min="0" step="0.1" value={profile.passDepth} onValue={(value) => onProfile({ passDepth: value })} /></label>}
+        {capabilities.requiresSafeZ && <label>Pass depth (mm)<NumberInput min="0" step="0.1" value={profile.passDepth} onValue={(value) => onProfile({ passDepth: value })} /></label>}
       </div>
       {rasterSource && <label className="check"><input type="checkbox" checked={settings.serpentine} onChange={(event) => onSetting('serpentine', event.target.checked)} /> Serpentine scan</label>}
 

@@ -52,10 +52,30 @@ export function buildPreviewMoves(moves: readonly Move[], quality: PreviewQualit
   if (preview.length <= budget) return preview;
   // Highly fragmented input can create more visual runs than the budget. Retain
   // representative independent segments rather than asking Canvas to draw them all.
+  let workingTotal = 0;
+  let travelTotal = 0;
+  let firstWorking = -1;
+  let lastWorking = -1;
+  for (let index = 0; index < preview.length; index += 1) {
+    if (preview[index].working) {
+      if (firstWorking === -1) firstWorking = index;
+      lastWorking = index;
+      workingTotal += 1;
+    } else travelTotal += 1;
+  }
+  const available = Math.max(1, budget - 3);
+  const workingBudget = workingTotal === 0 ? 0 : Math.max(1, Math.round(available * (workingTotal / preview.length)));
+  const travelBudget = travelTotal === 0 ? 0 : Math.max(1, available - workingBudget);
+  const workingStride = workingTotal > 0 ? Math.max(1, Math.ceil(workingTotal / workingBudget)) : 1;
+  const travelStride = travelTotal > 0 ? Math.max(1, Math.ceil(travelTotal / travelBudget)) : 1;
   const limited: Move[] = [];
-  const visualStride = Math.ceil(preview.length / budget);
-  for (let index = 0; index < preview.length; index += visualStride) limited.push(preview[index]);
-  const last = preview[preview.length - 1];
-  if (limited[limited.length - 1] !== last) limited.push(last);
+  let workingSeen = 0;
+  let travelSeen = 0;
+  const lastIndex = preview.length - 1;
+  for (let index = 0; index < preview.length; index += 1) {
+    const move = preview[index];
+    const keepByStride = move.working ? (workingSeen++ % workingStride === 0) : (travelSeen++ % travelStride === 0);
+    if (keepByStride || index === firstWorking || index === lastWorking || index === lastIndex) limited.push(move);
+  }
   return limited;
 }
