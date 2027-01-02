@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-const base = new URL(process.argv[2] ?? 'http://127.0.0.1:4173/');
+const base = new URL(process.argv[2] ?? 'http://127.0.0.1:4173/workspace/');
+if (base.pathname === '/') base.pathname = '/workspace/';
 assert.ok(['127.0.0.1', 'localhost'].includes(base.hostname), 'Use a local instance of the converter');
 const profile = await mkdtemp(join(tmpdir(), 'image-to-gcode-smoke-'));
 const chromium = spawn(process.env.CHROMIUM ?? 'chromium', [
@@ -67,18 +68,30 @@ async function checkWorkspace() {
   };
   async function waitFor(expression) {
     for (let attempt = 0; attempt < 100; attempt += 1) {
-      if (await evaluate('Boolean(' + expression + ')')) return;
+      try {
+        if (await evaluate('Boolean(' + expression + ')')) return;
+      } catch (error) {
+        if (!/Inspected target navigated|Cannot find context|Execution context was destroyed/.test(error.message)) throw error;
+      }
       await delay(100);
     }
     throw new Error('Timed out waiting for ' + expression);
   }
+  async function upload(selector, file) {
+    const query = 'document.querySelector(' + JSON.stringify(selector) + ')';
+    await waitFor(query);
+    const response = await call('Runtime.evaluate', { expression: query });
+    assert.ok(response.result.objectId, 'File picker is missing');
+    await call('DOM.setFileInputFiles', { objectId: response.result.objectId, files: [file] });
+  }
+
   const viewport = (width, height) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   const click = (selector) => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
 
   await viewport(1440, 900);
   await call('Page.navigate', { url: base.href });
   await waitFor("document.querySelector('#consent-heading')?.textContent === 'Optional analytics'");
-  for (const [width, height] of [[1440, 900], [900, 850], [390, 844], [320, 640]]) {
+  for (const [width, height] of [[1920, 1080], [1440, 900], [1024, 740], [900, 850], [390, 844], [320, 640], [844, 390]]) {
     await viewport(width, height);
     const layout = await evaluate("(() => { const rect = (selector) => document.querySelector(selector).getBoundingClientRect(); const page = document.querySelector('.page-scroll'); const oldTop = page.scrollTop; page.scrollTop = page.scrollHeight; const atBottom = Math.abs(rect('.site-footer').bottom - rect('.page-scroll').bottom) < 2; page.scrollTop = oldTop; return { horizontal: page.scrollWidth - page.clientWidth, bannerOverflow: document.querySelector('#cookie-consent').scrollWidth > innerWidth, bannerBottom: rect('.consent-panel').bottom, pageBottom: rect('.page-scroll').bottom, bannerTop: rect('.consent-panel').top, previewBottom: rect('.layout').bottom, playbackTop: rect('.playback').top, playbackBottom: rect('.playback').bottom, safetyTop: rect('.safety').top, atBottom }; })()");
     assert.ok(layout.horizontal <= 1, 'Horizontal page overflow at ' + width);
@@ -96,10 +109,7 @@ async function checkWorkspace() {
   await call('Page.reload');
   await waitFor("document.querySelector('.site-footer')");
   assert.equal(await evaluate("document.querySelector('#consent-heading') === null"), true);
-  const { root } = await call('DOM.getDocument');
-  const { nodeId } = await call('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[aria-label="Choose image or SVG"]' });
-  const svg = fileURLToPath(new URL('../public/examples/curves-and-lines.svg', import.meta.url));
-  await call('DOM.setFileInputFiles', { nodeId, files: [svg] });
+  await upload('input[aria-label="Choose image or SVG"]', fileURLToPath(new URL('../public/examples/curves-and-lines.svg', import.meta.url)));
   await waitFor("document.querySelector('.file-meta')?.textContent.includes('curves-and-lines.svg')");
   // Wait for the worker to finish and the initial paper fit to settle before measuring zoom.
   await waitFor("document.querySelector('.gcode-empty button:not([disabled])')");
@@ -139,7 +149,65 @@ async function checkWorkspace() {
   await click('main a[href="/?cookie-settings=1"]');
   await waitFor("document.querySelector('.consent-status')?.textContent === 'Analytics rejected'");
 
-  console.log('Chromium passed responsive layout, consent persistence, wheel zoom and scrolling, SVG conversion, and legal navigation.');
+  await click('.consent-link');
+  await waitFor("document.querySelector('.cookie-preferences')");
+  await click('.cookie-preferences');
+  await waitFor("document.querySelector('.consent-status')?.textContent === 'Analytics rejected'");
+  await click('.consent-link');
+  await waitFor("!document.querySelector('#consent-heading')");
+
+  await call('Page.navigate', { url: new URL('/', base).href });
+  await waitFor("document.querySelector('.hero h1')");
+  for (const [width, height] of [[1440, 900], [1024, 740], [768, 820], [390, 844], [844, 390]]) {
+    await viewport(width, height);
+    assert.equal(await evaluate("(() => { const viewport = document.querySelector('.page-scroll'); return viewport.scrollWidth <= viewport.clientWidth + 1; })()"), true, 'Landing page overflow at ' + width);
+  }
+  await viewport(390, 844);
+  await click('.menu-trigger');
+  await waitFor("document.querySelector('.menu-trigger').getAttribute('aria-expanded') === 'true'");
+  await click('#home-menu a[href="#features"]');
+  await waitFor("document.querySelector('.menu-trigger').getAttribute('aria-expanded') === 'false'");
+  await evaluate("document.querySelector('#examples').scrollIntoView()");
+  await waitFor("document.querySelector('.gallery-options button')");
+  for (const name of ['Photograph', 'Black & white', 'SVG', 'Text', 'DOCX']) {
+    await evaluate("[...document.querySelectorAll('.gallery-options button')].find(button => button.textContent === " + JSON.stringify(name) + ").click()");
+    await waitFor("document.querySelector('.gallery-options button[aria-pressed=true]')?.textContent === " + JSON.stringify(name));
+    await waitFor("document.querySelector('#example-code').hidden");
+    await waitFor("document.querySelector('.path-preview svg path')?.getAttribute('d').length > 15");
+    await waitFor("!document.querySelector('button[aria-controls=example-code]').disabled");
+    await click('button[aria-controls="example-code"]');
+    await waitFor("!document.querySelector('#example-code').hidden && document.querySelector('#example-code').textContent.includes('G1 X')");
+  }
+  const expectedCode = await evaluate("document.querySelector('#example-code').textContent");
+  await send('Browser.grantPermissions', { origin: base.origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+  await call('Runtime.evaluate', { expression: "[...document.querySelectorAll('.gallery-actions button')].find(button => button.textContent.trim() === 'Copy').click()", userGesture: true });
+  await waitFor("document.querySelector('.gallery-feedback')?.textContent === 'G-code copied.'");
+  const clipboard = await call('Runtime.evaluate', { expression: 'navigator.clipboard.readText()', awaitPromise: true, returnByValue: true });
+  assert.equal(clipboard.result.value, expectedCode, 'Gallery copies the worker output verbatim');
+  await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: profile });
+  await call('Runtime.evaluate', { expression: "[...document.querySelectorAll('.gallery-actions button')].find(button => button.textContent.trim() === 'Download G-code').click()", userGesture: true });
+  let downloadedCode;
+  for (let attempt = 0; attempt < 50 && downloadedCode === undefined; attempt += 1) {
+    try { downloadedCode = await readFile(join(profile, 'document-example.gcode'), 'utf8'); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; await delay(100); }
+  }
+  assert.equal(downloadedCode, expectedCode, 'Gallery downloads the worker output verbatim');
+  const beforeTheme = await evaluate("document.documentElement.dataset.theme");
+  await click('.theme-toggle');
+  await waitFor('document.documentElement.dataset.theme !== ' + JSON.stringify(beforeTheme));
+  const activeTheme = await evaluate('document.documentElement.dataset.theme');
+  await click('.hero .start-link');
+  await waitFor("location.pathname === '/workspace/' && document.querySelector('.editor-header')");
+  assert.equal(await evaluate('document.documentElement.dataset.theme'), activeTheme, 'Theme survives navigation');
+  await evaluate("(() => { const select = document.querySelector('select[aria-label=\"Source workflow\"]'); select.value = 'document'; select.dispatchEvent(new Event('change', { bubbles: true })); })()");
+  await waitFor("document.querySelector('input[aria-label=\"Choose DOCX or PDF\"]')");
+  await upload('input[aria-label="Choose DOCX or PDF"]', fileURLToPath(new URL('../public/examples/plot-notes.docx', import.meta.url)));
+  await waitFor("document.querySelector('textarea[placeholder^=\"Type text here\"]')?.value.includes('WORKSHOP NOTES')");
+  await waitFor("document.querySelector('.gcode-empty button:not([disabled])')");
+  await click('.gcode-empty button');
+  await waitFor("document.querySelector('pre[aria-label=\"G-code search results\"]')?.textContent.includes('; mode: text')");
+
+  console.log('Chromium passed landing and workspace layouts, consent, theme persistence, all five conversion examples, preview gestures, and legal navigation.');
 }
 
 try {
@@ -147,5 +215,5 @@ try {
 } finally {
   chromium.kill();
   await browserClosed.catch(() => {});
-  await rm(profile, { recursive: true, force: true });
+  await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 120 });
 }

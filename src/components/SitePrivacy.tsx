@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Cookie } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { analyticsConsentKey, applyAnalyticsConsent, readAnalyticsConsent, saveAnalyticsConsent, type AnalyticsConsent } from '../posthog';
 
@@ -45,7 +46,9 @@ export function SitePrivacy({ footerHost, bannerHost }: { footerHost: HTMLElemen
 
   function closeSettings() {
     setSettingsOpen(false);
-    if (opener.current === settingsLink.current || (opener.current && !choice)) {
+    if (opener.current?.classList.contains('cookie-preferences')) {
+      window.requestAnimationFrame(() => bannerHost.querySelector<HTMLButtonElement>('.cookie-preferences')?.focus({ preventScroll: true }));
+    } else if (opener.current?.isConnected) {
       opener.current?.focus({ preventScroll: true });
     } else {
       document.getElementById('root')?.focus({ preventScroll: true });
@@ -78,6 +81,10 @@ export function SitePrivacy({ footerHost, bannerHost }: { footerHost: HTMLElemen
         <a href="https://github.com/wxu2206/image-to-gcode" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </footer>, footerHost)}
+    {choice && !settingsOpen && createPortal(
+      <div className="cookie-dock"><button className="cookie-preferences" type="button" onClick={(event) => openSettings(event.currentTarget)}><Cookie size={15} /> Cookie preferences</button></div>,
+      bannerHost,
+    )}
     {(!choice || settingsOpen) && createPortal(<section
       className="consent-panel"
       aria-labelledby="consent-heading"

@@ -6,6 +6,7 @@ export function drawPaper(
   areas: { sheet: Bounds | null; inner: Bounds | null; drawable: Bounds | null },
   screen: (point: Point) => Point,
   scale: number,
+  theme: 'light' | 'dark' = 'dark',
 ) {
   function rect(bounds: Bounds, stroke: string, fill?: string, dash: number[] = []) {
     const corner = screen({ x: bounds.minX, y: bounds.maxY });
@@ -21,15 +22,15 @@ export function drawPaper(
   }
   context.save();
   context.lineWidth = 1.5;
-  if (areas.sheet) rect(areas.sheet, '#9daec9', '#253142');
-  if (areas.drawable) rect(areas.drawable, '#69c4dd', '#253f49');
-  if (areas.inner) rect(areas.inner, '#bec9dc', undefined, [5, 4]);
+  if (areas.sheet) rect(areas.sheet, theme === 'light' ? '#6d897a' : '#7c9d8d', theme === 'light' ? '#f8fcf8' : '#263a30');
+  if (areas.drawable) rect(areas.drawable, theme === 'light' ? '#589680' : '#7bc9aa', theme === 'light' ? '#e1f2e9' : '#213e33');
+  if (areas.inner) rect(areas.inner, theme === 'light' ? '#527565' : '#a6c4b6', undefined, [5, 4]);
   context.restore();
 }
 
 export function drawPathOverflow(
   context: CanvasRenderingContext2D, work: Path2D, travel: Path2D, overflow: { working: boolean; travel: boolean },
-  machine: Bounds, inner: Bounds | null, visible: Bounds, scale: number,
+  machine: Bounds, inner: Bounds | null, visible: Bounds, scale: number, theme: 'light' | 'dark' = 'dark',
 ) {
   const rect = (bounds: Bounds, canvasPath: Path2D) => {
     canvasPath.rect(bounds.minX, machine.maxY - bounds.maxY, bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
@@ -48,7 +49,7 @@ export function drawPathOverflow(
     context.rect(machine.minX, 0, machine.maxX - machine.minX, machine.maxY - machine.minY);
     context.clip();
     outside(inner);
-    context.strokeStyle = '#f6c26a';
+    context.strokeStyle = theme === 'light' ? '#8b5214' : '#f6c26a';
     context.lineWidth = 1.8 / scale;
     context.stroke(work);
     context.restore();
@@ -56,7 +57,7 @@ export function drawPathOverflow(
   if (!overflow.working && !overflow.travel) return;
   context.save();
   outside(machine);
-  context.strokeStyle = '#ff767d';
+  context.strokeStyle = theme === 'light' ? '#b82d46' : '#ff767d';
   context.lineWidth = 2 / scale;
   if (overflow.working) context.stroke(work);
   if (overflow.travel) {
