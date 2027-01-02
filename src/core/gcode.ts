@@ -1,4 +1,5 @@
 import type { GcodeResult, MachineProfile, Move, Point, Settings, Toolpath } from './types';
+import type { Bounds } from './transform';
 import { distance, machinePoint } from './geometry';
 import { canonicalProfileErrors, configurationErrors, profileErrors, validate } from './machine';
 import { quantizeMachineNumber } from './numberFormat';
@@ -20,6 +21,8 @@ export type ToolpathStats = {
   time: number;
   estimate: RuntimeEstimate;
   bounds: { minX: number; maxX: number; minY: number; maxY: number; minZ: number | null; maxZ: number | null } | null;
+  workingBounds: Bounds | null;
+  travelBounds: Bounds | null;
   /** Compact canonical diagnostics calculated in the worker's existing statistics pass. */
   diagnostics: {
     start: Point | null;
@@ -231,13 +234,11 @@ export function statistics(
   let time = 0;
   let workMinutes = 0;
   let travelMinutes = 0;
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minY = Infinity;
-  let maxY = -Infinity;
+  const xyBounds = () => ({ minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity });
+  const workingBounds = xyBounds();
+  const travelBounds = xyBounds();
   let minZ = Infinity;
   let maxZ = -Infinity;
-  let hasCoordinates = false;
   let hasZ = false;
   let nonFiniteCoordinateCount = 0;
   let invalidFeedCount = 0;
@@ -260,13 +261,12 @@ export function statistics(
     ? 0.5 * 10 ** -safety.precision
     : 0;
 
-  const includePoint = (point: Point) => {
+  const includePoint = (point: Point, bounds: Bounds) => {
     if (Number.isFinite(point.x) && Number.isFinite(point.y)) {
-      minX = Math.min(minX, point.x);
-      maxX = Math.max(maxX, point.x);
-      minY = Math.min(minY, point.y);
-      maxY = Math.max(maxY, point.y);
-      hasCoordinates = true;
+      bounds.minX = Math.min(bounds.minX, point.x);
+      bounds.maxX = Math.max(bounds.maxX, point.x);
+      bounds.minY = Math.min(bounds.minY, point.y);
+      bounds.maxY = Math.max(bounds.maxY, point.y);
     }
     if (point.z !== undefined && Number.isFinite(point.z)) {
       minZ = Math.min(minZ, point.z);
@@ -301,8 +301,9 @@ export function statistics(
         hasWorkingZ = true;
       }
     }
-    includePoint(move.from);
-    includePoint(move.to);
+    const bounds = move.working ? workingBounds : travelBounds;
+    includePoint(move.from, bounds);
+    includePoint(move.to, bounds);
     const moveDistance = distance(move.from, move.to);
     const validDistance = Number.isFinite(moveDistance) ? moveDistance : 0;
     if (move.working) {
@@ -320,6 +321,10 @@ export function statistics(
     previousWorking = move.working;
     if (index % 4096 === 0) onProgress?.(index, moves.length);
   }
+  const minX = Math.min(workingBounds.minX, travelBounds.minX);
+  const maxX = Math.max(workingBounds.maxX, travelBounds.maxX);
+  const minY = Math.min(workingBounds.minY, travelBounds.minY);
+  const maxY = Math.max(workingBounds.maxY, travelBounds.maxY);
   onProgress?.(moves.length, moves.length);
   return {
     work,
@@ -332,7 +337,7 @@ export function statistics(
     travelEfficiency: work + travel > 0 ? work / (work + travel) : 0,
     time,
     estimate: { totalMinutes: time, workMinutes, travelMinutes },
-    bounds: hasCoordinates
+    bounds: Number.isFinite(minX)
       ? {
         minX: minX === 0 ? 0 : minX,
         maxX: maxX === 0 ? 0 : maxX,
@@ -342,6 +347,8 @@ export function statistics(
         maxZ: hasZ ? (maxZ === 0 ? 0 : maxZ) : null,
       }
       : null,
+    workingBounds: Number.isFinite(workingBounds.minX) ? workingBounds : null,
+    travelBounds: Number.isFinite(travelBounds.minX) ? travelBounds : null,
     diagnostics: {
       start,
       end,
