@@ -2,7 +2,7 @@
 
 > **Beta:** The main features are working, but bugs, incomplete areas, and performance issues should still be expected.
 
-A browser-based image/vector/document-to-G-code utility for CNC routers, pen plotters, and generic XY laser-style machines. Sources remain local to the browser; there is no account or backend.
+A browser-based image/vector/document-to-G-code utility for CNC routers, pen plotters, and generic XY laser-style machines. Source files stay in the browser. The converter requires no account or application backend. Optional PostHog analytics runs only after consent.
 
 Try it online: https://imagetogcode.ca/
 
@@ -27,7 +27,9 @@ npm install
 npm run dev
 ```
 
-Run quality checks with `npm test`, `npm run typecheck`, `npm run lint`, and create an optimized bundle with `npm run build`.
+Run quality checks with `npm test`, `npm run typecheck`, and `npm run lint`. Create an optimized bundle with `npm run build`.
+
+For the browser regression checks, serve the build with `npm exec vite -- preview --host 127.0.0.1 --strictPort`, then run `node scripts/workspace-smoke.mjs` in another terminal. Set `CHROMIUM` to the browser executable if it is installed under a different name.
 
 ## Architecture
 
@@ -95,6 +97,6 @@ The converter remains at the root URL. Its introductory content and links are st
 - `/png-to-gcode/`
 - `/text-to-gcode/`
 
-The guides work without JavaScript; Vite builds them at their existing URLs alongside the converter. The only guide script is an optional pageview-only PostHog module, enabled when both `VITE_POSTHOG_PROJECT_TOKEN` and `VITE_POSTHOG_HOST` are configured at build time. It uses the same project as the converter for referral and session attribution, without click autocapture, replay, or exception tracking on the guides. Keep canonical URLs, homepage links, Vite HTML inputs, and `public/sitemap.xml` in sync when adding or renaming pages. The site's canonical origin is `https://imagetogcode.ca`.
+The guides work without JavaScript; Vite builds them at their existing URLs alongside the converter. The only guide script is an optional pageview-only PostHog module, enabled after the visitor accepts analytics in the converter and both `VITE_POSTHOG_PROJECT_TOKEN` and `VITE_POSTHOG_HOST` are configured at build time. It uses the same project as the converter for referral and session attribution, without click autocapture, replay, or exception tracking on the guides. Keep canonical URLs, homepage links, Vite HTML inputs, and `public/sitemap.xml` in sync when adding or renaming pages. The site's canonical origin is `https://imagetogcode.ca`.
 
 The vector and raster guides provide original lightweight example inputs in `public/examples/`: a 100 × 70 mm SVG canvas containing six stroked shapes and a 640 × 448 pixel grayscale PNG containing shapes and four tonal swatches. The examples and the text guide's copyable sample are distributed under the included MIT notice. They are intended for preview and export testing only; they are not calibration patterns or ready-to-run machine jobs.

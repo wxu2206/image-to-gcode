@@ -1,23 +1,117 @@
-import posthog from 'posthog-js';
+import type { PostHog } from 'posthog-js';
 
-const token = import.meta.env.VITE_POSTHOG_PROJECT_TOKEN as string | undefined;
-const host = import.meta.env.VITE_POSTHOG_HOST as string | undefined;
+export const analyticsConsentKey = 'image-to-gcode.analytics-consent.v1';
+export type AnalyticsConsent = 'accepted' | 'rejected';
 
-// Initialised once, as a side effect of importing this module from src/main.tsx.
-// Call sites import the same instance with `import posthog from 'posthog-js'`.
-// Analytics is optional in development as well as production.
-if (import.meta.env.MODE !== 'test' && token && host) {
-  posthog.init(token, {
-    api_host: host,
-    defaults: '2026-08-30',
-    // Hooks window.onerror and window.onunhandledrejection so uncaught errors reach PostHog as $exception events.
-    capture_exceptions: true,
-    // Only records sent through posthog.logger are exported; console output is not captured.
-    logs: {
-      serviceName: 'image-to-gcode-web',
-      environment: import.meta.env.MODE,
-    },
-  });
+export function readAnalyticsConsent(): AnalyticsConsent | null {
+  try {
+    const choice = localStorage.getItem(analyticsConsentKey);
+    return choice === 'accepted' || choice === 'rejected' ? choice : null;
+  } catch {
+    return null;
+  }
 }
 
-export default posthog;
+export function saveAnalyticsConsent(choice: AnalyticsConsent): AnalyticsConsent | null {
+  try {
+    localStorage.setItem(analyticsConsentKey, choice);
+  } catch {
+    // A failed write must not leave an earlier acceptance in effect if it can be removed.
+    try { localStorage.removeItem(analyticsConsentKey); } catch { /* Storage is unavailable. */ }
+    return null;
+  }
+  return readAnalyticsConsent() === choice ? choice : null;
+}
+
+let sdk: PostHog | undefined;
+let loading: Promise<void> | undefined;
+let consent: AnalyticsConsent | null = null;
+let capturing = false;
+let pageviewCaptured = false;
+
+const canCapture = () => consent === 'accepted' && readAnalyticsConsent() === 'accepted';
+
+function enableAnalytics() {
+  if (!sdk || capturing || !canCapture()) return;
+  sdk.opt_in_capturing({ captureEventName: false });
+  capturing = true;
+  if (!pageviewCaptured) {
+    pageviewCaptured = true;
+    sdk.capture('$pageview');
+  }
+}
+
+export async function applyAnalyticsConsent(choice: AnalyticsConsent | null): Promise<void> {
+  consent = choice;
+  if (!canCapture()) {
+    if (sdk && capturing) {
+      capturing = false;
+      sdk.opt_out_capturing();
+      // Reset the old anonymous session and device ID, then restore the SDK opt-out
+      // flag that reset() clears. Our separate consent preference remains intact.
+      try { sdk.reset(true); } finally { sdk.opt_out_capturing(); }
+    }
+    return;
+  }
+
+  const token = import.meta.env.VITE_POSTHOG_PROJECT_TOKEN?.trim();
+  const host = import.meta.env.VITE_POSTHOG_HOST?.trim();
+  if (import.meta.env.MODE === 'test' || !token || !host) return;
+  if (sdk) {
+    enableAnalytics();
+    return;
+  }
+
+  loading ??= import('posthog-js').then(({ default: posthog }) => {
+    if (!canCapture()) return;
+    sdk = posthog.init(token, {
+      api_host: host,
+      defaults: '2026-08-30',
+      opt_out_capturing_by_default: true,
+      opt_out_persistence_by_default: true,
+      capture_pageview: false,
+      capture_pageleave: false,
+      autocapture: false,
+      capture_dead_clicks: false,
+      enable_heatmaps: false,
+      capture_performance: false,
+      disable_session_recording: true,
+      disable_surveys: true,
+      disable_conversations: true,
+      disable_product_tours: true,
+      capture_exceptions: true,
+      before_send: (event) => {
+        if (!event || !canCapture()) return null;
+        // Exception text and raw stack data can contain filenames or input fragments.
+        if (event.event === '$exception') {
+          for (const key of Object.keys(event.properties)) {
+            if (key.startsWith('$exception_')) delete event.properties[key];
+          }
+          event.properties.$exception_list = [{ type: 'Error', value: 'Unhandled converter exception' }];
+        }
+        return event;
+      },
+      logs: {
+        serviceName: 'image-to-gcode-web',
+        environment: import.meta.env.MODE,
+      },
+    });
+    enableAnalytics();
+  }).catch(() => {
+    // The converter stays available if the optional SDK fails to load.
+  }).finally(() => { loading = undefined; });
+  return loading;
+}
+
+const analytics = {
+  capture(event: string, properties: Record<string, unknown>) {
+    if (capturing && canCapture()) sdk?.capture(event, properties);
+  },
+  logger: {
+    info(message: string, properties: Record<string, string | number>) {
+      if (capturing && canCapture()) sdk?.logger.info(message, properties);
+    },
+  },
+};
+
+export default analytics;

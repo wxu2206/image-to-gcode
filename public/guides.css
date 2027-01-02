@@ -148,3 +148,40 @@
   background: #151a20;
   font: 1rem/1.6 ui-monospace, monospace;
 }
+
+.legal-page {
+  color-scheme: dark;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.legal-page main {
+  flex: 1;
+}
+
+.legal-page .legal-home {
+  color: #d8e0eb;
+  text-decoration: none;
+  font-weight: 700;
+  margin-right: auto;
+}
+
+.legal-page .legal-footer {
+  border-top: 1px solid #29313a;
+  border-bottom: 0;
+  color: #9baab9;
+}
+
+.legal-page .legal-warning {
+  padding: .9rem 1rem;
+  border-radius: 4px;
+  background: #231e16;
+  color: #f6c26a;
+}
+
+.legal-page .legal-license {
+  margin: 0;
+  font: .9rem/1.7 ui-monospace, monospace;
+  white-space: pre-wrap;
+}

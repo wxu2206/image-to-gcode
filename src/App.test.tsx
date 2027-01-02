@@ -237,6 +237,65 @@ describe('App workflow regressions', () => {
   });
 });
 
+describe('Preview gestures and playback layout', () => {
+  it('intercepts wheel gestures only over the preview and zooms in both directions', async () => {
+    const { container } = render(<App />);
+    choose(new File(['test'], 'photo.png', { type: 'image/png' }));
+    await screen.findByText('G-code for this job is ready to generate on demand.');
+    // Paper placement fits the viewport when the worker first returns a toolpath.
+    fireEvent.click(screen.getByRole('button', { name: 'Original' }));
+    const canvas = screen.getByRole('img', { name: /original preview/i });
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 30, 600, 400));
+    fireEvent.click(screen.getByRole('button', { name: 'Fit current preview' }));
+    const zoom = () => Number(container.querySelector('.zoom-readout')?.textContent?.replace('%', ''));
+    const initial = zoom();
+    const wheel = (target: Element, deltaY: number, deltaMode: number = WheelEvent.DOM_DELTA_PIXEL) => {
+      const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY, deltaMode, clientX: 170, clientY: 110 });
+      fireEvent(target, event);
+      return event.defaultPrevented;
+    };
+
+    // Small pixel deltas represent trackpad scrolling. Repeated events must accumulate.
+    for (let count = 0; count < 4; count += 1) expect(wheel(canvas, 5)).toBe(true);
+    await waitFor(() => expect(zoom()).toBeLessThan(initial));
+    const zoomedOut = zoom();
+    expect(wheel(canvas, -3, WheelEvent.DOM_DELTA_LINE)).toBe(true);
+    await waitFor(() => expect(zoom()).toBeGreaterThan(zoomedOut));
+    expect(wheel(screen.getByRole('link', { name: 'Guides' }), 100)).toBe(false);
+    const beforeButton = zoom();
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    await waitFor(() => expect(zoom()).toBeGreaterThan(beforeButton));
+    const afterButton = zoom();
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
+    await waitFor(() => expect(zoom()).toBeLessThan(afterButton));
+  });
+
+  it('keeps drag-to-pan and places playback and safety below the editor', async () => {
+    const { container } = render(<App />);
+    const playback = screen.getByRole('region', { name: 'Playback' });
+    const layout = screen.getByRole('main');
+    const status = screen.getByRole('region', { name: 'Job status and safety' });
+    expect(layout.nextElementSibling).toBe(playback);
+    expect(playback.nextElementSibling).toBe(status);
+    expect(playback.contains(screen.getByRole('slider', { name: 'Toolpath playback' }))).toBe(true);
+    expect(playback.contains(screen.getByRole('button', { name: 'Travel' }))).toBe(true);
+
+    choose(new File(['test'], 'photo.png', { type: 'image/png' }));
+    const canvas = await screen.findByRole('img', { name: /preview.*viewport buttons/i }) as HTMLCanvasElement;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 30, 600, 400));
+    Object.defineProperty(canvas, 'setPointerCapture', { value: vi.fn(), configurable: true });
+    const requestFrame = vi.spyOn(window, 'requestAnimationFrame');
+    fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 160, clientY: 150 });
+    expect(canvas.setPointerCapture).toHaveBeenCalledWith(1);
+    expect(canvas.classList.contains('is-panning')).toBe(true);
+    requestFrame.mockClear();
+    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 190, clientY: 165 });
+    expect(requestFrame).toHaveBeenCalled();
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 190, clientY: 165 });
+    expect(container.querySelector('.is-panning')).toBeNull();
+  });
+});
+
 describe('Paper setup and placement', () => {
   const edit = (label: string, value: string) => {
     const input = screen.getByLabelText(label);

@@ -3,10 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CaptureResult, PostHogConfig } from 'posthog-js';
 import viteConfig from '../vite.config';
 
-const { init } = vi.hoisted(() => ({
-  init: vi.fn<(token: string, config: Partial<PostHogConfig>) => void>(),
+const { init, optIn } = vi.hoisted(() => ({
+  init: vi.fn<(token: string, config: Partial<PostHogConfig>) => { opt_in_capturing: ReturnType<typeof vi.fn> }>(),
+  optIn: vi.fn(),
 }));
 vi.mock('posthog-js/dist/module.slim.no-external.js', () => ({ default: { init } }));
+
+let consent: string | null;
 
 const load = async () => {
   await import('./guide-analytics');
@@ -16,19 +19,28 @@ const load = async () => {
 describe('guide-only analytics', () => {
   beforeEach(() => {
     vi.resetModules();
-    init.mockReset();
+    init.mockReset().mockReturnValue({ opt_in_capturing: optIn });
+    optIn.mockClear();
+    consent = 'accepted';
+    vi.stubGlobal('localStorage', { getItem: () => consent });
     vi.stubEnv('MODE', 'production');
     vi.stubEnv('VITE_POSTHOG_PROJECT_TOKEN', 'test-token');
     vi.stubEnv('VITE_POSTHOG_HOST', 'https://example.invalid');
   });
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
 
-  it('includes the converter and all three guides in the Vite build', () => {
+  it('includes the converter, guides, and legal pages in the Vite build', () => {
     expect(viteConfig.build?.rollupOptions?.input).toEqual([
       'index.html',
       'png-to-gcode/index.html',
       'svg-to-gcode/index.html',
       'text-to-gcode/index.html',
+      'privacy/index.html',
+      'terms/index.html',
+      'license/index.html',
     ]);
   });
 
@@ -36,6 +48,7 @@ describe('guide-only analytics', () => {
     await load();
     await load();
     expect(init).toHaveBeenCalledTimes(1);
+    expect(optIn).toHaveBeenCalledExactlyOnceWith({ captureEventName: false });
     expect(init).toHaveBeenCalledWith('test-token', expect.objectContaining({
       api_host: 'https://example.invalid',
       capture_pageview: true,
@@ -60,6 +73,14 @@ describe('guide-only analytics', () => {
     for (const event of ['$autocapture', '$pageleave', '$exception', '$snapshot', '$web_vitals', '$copy_autocapture']) {
       expect(filter({ uuid: 'test', event, properties: {} })).toBeNull();
     }
+    consent = 'rejected';
+    expect(filter({ uuid: 'test', event: '$pageview', properties: {} })).toBeNull();
+  });
+
+  it.each([null, 'rejected'])('does not initialize without acceptance (%s)', async (choice) => {
+    consent = choice;
+    await load();
+    expect(init).not.toHaveBeenCalled();
   });
 
   it.each(['VITE_POSTHOG_PROJECT_TOKEN', 'VITE_POSTHOG_HOST'])('does not initialize without %s', async (key) => {

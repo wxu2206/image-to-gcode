@@ -171,3 +171,24 @@ describe('Guide sample inputs', () => {
     expect(result.toolpath.paths.length).toBeGreaterThan(0);
   });
 });
+
+describe('Legal pages', () => {
+  it.each([
+    ['/privacy/', 'Privacy Policy'],
+    ['/terms/', 'Terms of Service'],
+    ['/license/', 'MIT License'],
+  ])('serves a standalone %s document with working navigation', (route, heading) => {
+    const doc = parseHtml(read(`.${route}index.html`));
+    expect(doc.querySelector('h1')?.textContent).toBe(heading);
+    expect(doc.querySelector('link[rel="canonical"]')?.getAttribute('href')).toBe(base + route);
+    expect(doc.querySelector('link[rel="stylesheet"]')?.getAttribute('href')).toBe('/guides.css');
+    expect(doc.querySelector('nav a[href="/"]')?.textContent).toBe('Image to G-code');
+    expect(doc.querySelector('footer a[href="/?cookie-settings=1"]')?.textContent).toBe('Cookie Settings');
+    expect(doc.querySelector('script')).toBeNull();
+  });
+
+  it('displays the repository license verbatim', () => {
+    const doc = parseHtml(read('license/index.html'));
+    expect(doc.querySelector('pre')?.textContent).toBe(read('LICENSE'));
+  });
+});
