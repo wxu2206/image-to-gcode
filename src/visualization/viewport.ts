@@ -7,6 +7,20 @@ export const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM,
 
 const baseScale = (canvasWidth: number, canvasHeight: number, workWidth: number, workHeight: number) => Math.min((canvasWidth - 40) / workWidth, (canvasHeight - 40) / workHeight);
 
+/** The preview canvases use object-fit: contain and can be letterboxed. */
+export function containedCanvasPoint(
+  client: { x: number; y: number },
+  rect: { left: number; top: number; width: number; height: number },
+  canvas: { width: number; height: number },
+) {
+  const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+  if (!(scale > 0)) return null;
+  return {
+    x: (client.x - rect.left - (rect.width - canvas.width * scale) / 2) / scale,
+    y: (client.y - rect.top - (rect.height - canvas.height * scale) / 2) / scale,
+  };
+}
+
 /** Zooms around a canvas point while leaving the world point below that cursor fixed. */
 export function zoomAtCursor(viewport: Viewport, cursor: { x: number; y: number }, factor: number, canvas: { width: number; height: number }, work: { width: number; height: number }): Viewport {
   const base = baseScale(canvas.width, canvas.height, work.width, work.height);
