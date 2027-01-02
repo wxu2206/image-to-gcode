@@ -60,7 +60,9 @@ function distanceToLine(pointValue: VectorPoint, from: VectorPoint, to: VectorPo
   const dx = to.x - from.x; const dy = to.y - from.y;
   const length = Math.hypot(dx, dy);
   if (!length) return Math.hypot(pointValue.x - from.x, pointValue.y - from.y);
-  return Math.abs(dy * pointValue.x - dx * pointValue.y + to.x * from.y - to.y * from.x) / length;
+  const cross = dy * (pointValue.x - from.x) - dx * (pointValue.y - from.y);
+  const distance = Math.abs(cross) / length;
+  return Number.isFinite(distance) ? distance : 0;
 }
 
 function assertVectorDocument(document: VectorDocument): void {

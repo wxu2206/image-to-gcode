@@ -1,4 +1,4 @@
-import type { KeyboardEvent, RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { AlertTriangle, CheckCircle2, CircleX } from 'lucide-react';
 import type { PreflightCheck, PreflightExportAction, PreflightResult } from '../core/exportReview';
 import type { ConversionMode, MachineProfile, Point, Settings } from '../core/types';
@@ -52,27 +52,37 @@ export function PreflightDialog({
   onClose,
   onConfirm,
 }: Props) {
+  const dialogRef = useRef<HTMLElement>(null);
   const processor = getPostProcessor(profile.postProcessorId);
   const capabilities = processor?.capabilities(profile);
-  const trapKeyboard = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      onClose();
-      return;
-    }
-    if (event.key !== 'Tab') return;
-    const focusable = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')];
-    if (focusable.length === 0) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== 'Tab' || !dialogRef.current) return;
+      const focusable = [...dialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      const inside = active !== null && dialogRef.current.contains(active);
+      if (!inside) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
   const summary = result.summary;
   const statusText = result.status === 'passed'
     ? 'Preflight passed — no known configuration issues detected'
@@ -82,7 +92,7 @@ export function PreflightDialog({
   const actionLabel = action === 'copy' ? 'Copy G-code' : 'Download G-code';
 
   return <div className="review-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="export-review" role="dialog" aria-modal="true" aria-labelledby="preflight-title" aria-describedby="preflight-disclaimer" onKeyDown={trapKeyboard}>
+    <section ref={dialogRef} tabIndex={-1} className="export-review" role="dialog" aria-modal="true" aria-labelledby="preflight-title" aria-describedby="preflight-disclaimer">
       <div className="review-head"><div><small>CANONICAL EXPORT VALIDATION</small><h2 id="preflight-title">Preflight</h2></div><button ref={closeButtonRef} type="button" aria-label="Back to editing" onClick={onClose}>×</button></div>
       <div className={`review-status ${result.status}`} role={result.status === 'passed' ? 'status' : 'alert'}><b>{statusText}</b></div>
       <ul className="preflight-checks" aria-label="Preflight checks">

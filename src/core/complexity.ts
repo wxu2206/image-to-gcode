@@ -8,15 +8,17 @@ export const classifyMovementCount = (movements: number): ComplexityLevel => mov
 
 /** Cheap upper-bound estimate used to guard automatic processing, not machine capability. */
 export function estimateComplexity(source: { width: number; height: number }, settings: Pick<Settings, 'outputWidth' | 'outputHeight' | 'toolpathDetail' | 'units' | 'lineSpacing' | 'passes'>, mode: Exclude<ConversionMode, 'vector' | 'text'>): ComplexityEstimate {
-  const resolution = detailResolution(source, settings);
-  const scanlines = Math.ceil(settings.outputHeight / Math.max(.001, settings.lineSpacing));
+  const safeSpacing = Number.isFinite(settings.lineSpacing) && settings.lineSpacing > 0 ? Math.max(.001, settings.lineSpacing) : Math.max(.001, settings.outputHeight);
+  const safeDetail = Number.isFinite(settings.toolpathDetail) && settings.toolpathDetail > 0 ? settings.toolpathDetail : .3;
+  const resolution = detailResolution(source, { ...settings, toolpathDetail: safeDetail });
+  const scanlines = Math.max(1, Math.ceil(settings.outputHeight / safeSpacing));
   const samples = resolution.width * resolution.height;
   const passMultiplier = Number.isInteger(settings.passes) && settings.passes > 0 ? settings.passes : 1;
   const baseMovements = mode === 'contour'
     ? Math.min(samples * 4, 3_500_000)
     : Math.min(samples, resolution.width * scanlines) + scanlines;
   const movements = baseMovements * passMultiplier;
-  let recommendedDetail = Math.max(.3, settings.toolpathDetail);
+  let recommendedDetail = Math.max(.3, safeDetail);
   while (recommendedDetail < 5) {
     const candidate = detailResolution(source, { ...settings, toolpathDetail: recommendedDetail });
     const candidateBase = mode === 'contour'

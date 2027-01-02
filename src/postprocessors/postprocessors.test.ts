@@ -118,4 +118,26 @@ describe('exact post-processor golden output', () => {
       expect(lines[lines.length - 1]).toBe('M2');
     }
   });
+
+  it('reasserts modes and appends final tool-off on generic custom footers', () => {
+    const profile = { ...pen('generic'), toolOff: 'G91\nUP', footer: 'G0 X0 Y0\nM2' };
+    const lines = generate(toolpath, settings, profile).code.trim().split('\n');
+    const parking = lines.indexOf('G0 X0 Y0');
+    expect(lines.slice(parking - 5, parking)).toEqual(['G91', 'UP', 'G21', 'G90', 'G94']);
+    expect(lines.slice(parking + 1)).toEqual(['G91', 'UP', 'M2']);
+  });
+
+  it('treats single-line motion + M2/M30 blocks as terminal', () => {
+    const profile = { ...pen('grbl-pen'), footer: 'G0 X0 Y0 M2' };
+    const lines = generate(toolpath, settings, profile).code.trim().split('\n');
+    expect(lines[lines.length - 2]).toBe('UP');
+    expect(lines[lines.length - 1]).toBe('G0 X0 Y0 M2');
+  });
+
+  it('rejects zero or negative feed rates on direct serializer calls', () => {
+    const processor = requirePostProcessor('grbl-pen');
+    expect(() => processor.serialize([{
+      command: 'G1', from: { x: 0, y: 0 }, to: { x: 1, y: 1 }, working: true, feed: 0,
+    }], { settings, profile: pen('grbl-pen'), mode: 'contour' })).toThrow('invalid feed rate');
+  });
 });

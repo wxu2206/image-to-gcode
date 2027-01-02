@@ -133,6 +133,16 @@ describe('local document extraction', () => {
     await expect(extractPdf(encrypted)).rejects.toThrow(/Encrypted or password-protected/i);
   });
 
+  it('handles unclosed XML/PDF blocks and oversized PDF arrays without hanging or stack overflow', async () => {
+    const start = performance.now();
+    const unclosedTrailer = new TextEncoder().encode('%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n' + 'trailer<<'.repeat(4_000));
+    await expect(extractPdf(unclosedTrailer)).rejects.toThrow();
+    expect(performance.now() - start).toBeLessThan(1_000);
+    const bigArray = `[${'(a)'.repeat(20_000)}] TJ`;
+    const pdf = new TextDecoder().decode(plainPdf('OK')).replace('(OK) Tj', bigArray);
+    await expect(extractPdf(new TextEncoder().encode(pdf))).resolves.toBeDefined();
+  });
+
   it('rejects extracted document text that cannot enter the layout pipeline', async () => {
     const text = 'A'.repeat(500_001);
     const xml = `<w:document xmlns:w="x"><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`;

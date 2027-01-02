@@ -203,8 +203,8 @@ export function App() {
   const viewportFrameRef = useRef(0);
   const pendingViewportRef = useRef<Viewport | null>(null);
   const fittedJobRef = useRef<number | null>(null);
-  const drag = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
-  const placementDrag = useRef<{ action: 'move' | 'resize'; x: number; y: number; offsetX: number; offsetY: number; width: number; height: number; centerX: number; centerY: number } | null>(null);
+  const drag = useRef<{ pointerId: number; x: number; y: number; panX: number; panY: number } | null>(null);
+  const placementDrag = useRef<{ pointerId: number; action: 'move' | 'resize'; x: number; y: number; offsetX: number; offsetY: number; width: number; height: number; centerX: number; centerY: number } | null>(null);
   const playbackFrameRef = useRef(0);
   const playbackMinuteRef = useRef(0);
   const playbackDrawRef = useRef<(minutes: number) => void>(() => {});
@@ -269,12 +269,15 @@ export function App() {
     lineSpacing: settings.lineSpacing, precision: settings.precision, threshold: settings.threshold, serpentine: settings.serpentine, simplify: settings.simplify,
     toolpathDetail: settings.toolpathDetail, noiseCleanup: settings.noiseCleanup, previewQuality: 'balanced', brightness: settings.brightness, contrast: settings.contrast, invert: settings.invert, filter: settings.filter, fit: false,
   }), [settings.units, settings.workWidth, settings.workHeight, stablePlacement, settings.origin, settings.invertX, settings.invertY, settings.feed, settings.travel, settings.safeZ, settings.workZ, settings.maxDepth, settings.passes, settings.lineSpacing, settings.precision, settings.threshold, settings.serpentine, settings.simplify, settings.toolpathDetail, settings.noiseCleanup, settings.brightness, settings.contrast, settings.invert, settings.filter]);
+  const effectivePasses = profile.kind === 'cnc' ? workerSettings.passes : 1;
   const complexity = useMemo(() => vectorDocument
     ? estimateVectorComplexity(vectorDocument, workerSettings)
-    : sourcePixels && mode !== 'vector' && mode !== 'text' ? estimateComplexity(sourcePixels, workerSettings, mode) : null, [sourcePixels, vectorDocument, workerSettings, mode]);
+    : sourcePixels && mode !== 'vector' && mode !== 'text'
+      ? estimateComplexity(sourcePixels, { ...workerSettings, passes: effectivePasses }, mode)
+      : null, [sourcePixels, vectorDocument, workerSettings, mode, effectivePasses]);
   const complexityKey = useMemo(() => complexity
-    ? JSON.stringify([sourceRevision, mode, workerSettings.units, workerSettings.toolpathDetail, workerSettings.lineSpacing, workerSettings.outputWidth, workerSettings.outputHeight, workerSettings.passes])
-    : null, [complexity, sourceRevision, mode, workerSettings]);
+    ? JSON.stringify([sourceRevision, mode, workerSettings.units, workerSettings.toolpathDetail, workerSettings.lineSpacing, workerSettings.outputWidth, workerSettings.outputHeight, effectivePasses])
+    : null, [complexity, sourceRevision, mode, workerSettings, effectivePasses]);
   const jobKey = useMemo(() => sourcePixels || vectorDocument || textSource
     ? canonicalJobKey(sourceRevision, workerSettings, profile, mode)
     : null, [sourcePixels, vectorDocument, textSource, sourceRevision, workerSettings, profile, mode]);
@@ -347,7 +350,7 @@ export function App() {
     setGcodeState('idle');
     setStats(null);
     setTimings(null);
-    setTextPageInfo(null);
+    if (!textSource) setTextPageInfo(null);
     setPlaying(false);
     playbackMinuteRef.current = 0;
     setPlaybackMinutes(0);
@@ -676,7 +679,6 @@ export function App() {
     }
     const moves = currentPreviewMoves ?? [];
     const initialRender = currentPreviewMoves !== null && renderedPreviewRef.current !== currentPreviewMoves;
-    if (initialRender) renderedPreviewRef.current = currentPreviewMoves;
     const generation = renderRef.current + 1;
     renderRef.current = generation;
     const started = performance.now();
@@ -688,6 +690,7 @@ export function App() {
     let cancelled = false;
     const finish = () => {
       if (cancelled || generation !== renderRef.current || !initialRender) return;
+      renderedPreviewRef.current = currentPreviewMoves;
       cachedPreviewRef.current = { moves: currentPreviewMoves!, workHeight: settings.workHeight, work: completeWork, travel: completeTravel };
       setPipeline({ label: 'Ready', value: 1, active: false });
       setTimings((current) => current ? { ...current, previewMs: performance.now() - started } : current);
@@ -721,6 +724,9 @@ export function App() {
     if (!element || !image) { playbackDrawRef.current = () => {}; return; }
     const context = element.getContext('2d');
     if (!context) { playbackDrawRef.current = () => {}; return; }
+    const computed = getComputedStyle(document.documentElement);
+    const workColor = computed.getPropertyValue('--accent').trim() || '#39d98a';
+    const travelColor = computed.getPropertyValue('--warning').trim() || '#ffbd59';
     const draw = (minutes: number) => {
       context.clearRect(0, 0, element.width, element.height);
       if (!validWorkArea || previewMode !== 'toolpath') return;
@@ -732,7 +738,7 @@ export function App() {
       const scale = Math.min((element.width - 40) / settings.workWidth, (element.height - 40) / settings.workHeight) * zoom;
       const originX = (element.width - settings.workWidth * scale) / 2 + pan.x;
       const originY = (element.height - settings.workHeight * scale) / 2 + pan.y;
-      context.fillStyle = position.working ? '#39d98a' : '#ffbd59';
+      context.fillStyle = position.working ? workColor : travelColor;
       context.beginPath();
       context.arc(originX + position.point.x * scale, originY + (settings.workHeight - position.point.y) * scale, 4, 0, Math.PI * 2);
       context.fill();
@@ -740,7 +746,7 @@ export function App() {
     playbackDrawRef.current = draw;
     draw(playbackMinuteRef.current);
     return () => { playbackDrawRef.current = () => {}; };
-  }, [image, currentPreviewMoves, currentPreviewTiming, previewMode, settings.workWidth, settings.workHeight, zoom, pan, validWorkArea]);
+  }, [theme, image, currentPreviewMoves, currentPreviewTiming, previewMode, settings.workWidth, settings.workHeight, zoom, pan, validWorkArea]);
 
   useEffect(() => {
     if (previewMode !== 'toolpath') setPlaying(false);
@@ -1032,6 +1038,7 @@ export function App() {
     return { x: (x - originX) / scale, y: settings.workHeight - (y - originY) / scale, scale };
   };
   const startPreviewPointer = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (event.isPrimary === false || (event.pointerType === 'mouse' && event.button !== 0)) return;
     const point = pointerMachinePoint(event);
     if (editPlacement && !documentMode && point) {
       const bounds = transformedBounds(settings);
@@ -1040,17 +1047,17 @@ export function App() {
       const within = point.x >= bounds.minX && point.x <= bounds.maxX && point.y >= bounds.minY && point.y <= bounds.maxY;
       if (handle || within) {
         event.currentTarget.setPointerCapture(event.pointerId); event.currentTarget.classList.add('is-placing');
-        placementDrag.current = { action: handle ? 'resize' : 'move', x: point.x, y: point.y, offsetX: settings.offsetX, offsetY: settings.offsetY, width: settings.outputWidth, height: settings.outputHeight, centerX: (bounds.minX + bounds.maxX) / 2, centerY: (bounds.minY + bounds.maxY) / 2 };
+        placementDrag.current = { pointerId: event.pointerId, action: handle ? 'resize' : 'move', x: point.x, y: point.y, offsetX: settings.offsetX, offsetY: settings.offsetY, width: settings.outputWidth, height: settings.outputHeight, centerX: (bounds.minX + bounds.maxX) / 2, centerY: (bounds.minY + bounds.maxY) / 2 };
         return;
       }
     }
     const start = canvasPoint(event.clientX, event.clientY);
     if (!start) return;
     event.currentTarget.setPointerCapture(event.pointerId); event.currentTarget.classList.add('is-panning');
-    drag.current = { ...start, panX: pan.x, panY: pan.y };
+    drag.current = { pointerId: event.pointerId, ...start, panX: pan.x, panY: pan.y };
   };
   const movePreviewPointer = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (placementDrag.current) {
+    if (placementDrag.current && placementDrag.current.pointerId === event.pointerId) {
       const point = pointerMachinePoint(event); const active = placementDrag.current;
       if (!point) return;
       if (active.action === 'move') updateTransform({ offsetX: active.offsetX + point.x - active.x, offsetY: active.offsetY + point.y - active.y });
@@ -1062,13 +1069,15 @@ export function App() {
       }
       return;
     }
-    if (drag.current) {
+    if (drag.current && drag.current.pointerId === event.pointerId) {
       const point = canvasPoint(event.clientX, event.clientY);
       if (point) queuePan({ x: drag.current.panX + point.x - drag.current.x, y: drag.current.panY + point.y - drag.current.y });
     }
   };
   const endPreviewPointer = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    drag.current = null; placementDrag.current = null; event.currentTarget.classList.remove('is-panning', 'is-placing');
+    if (drag.current && drag.current.pointerId === event.pointerId) drag.current = null;
+    if (placementDrag.current && placementDrag.current.pointerId === event.pointerId) placementDrag.current = null;
+    if (!drag.current && !placementDrag.current) event.currentTarget.classList.remove('is-panning', 'is-placing');
   };
   useEffect(() => {
     if (!image) fitPreview();
@@ -1099,7 +1108,12 @@ export function App() {
   };
   const requestGcode = (action: 'inspect' | 'copy' | 'download', expectedKey?: string | null, reviewedWarnings = false) => {
     if (!currentJobResult || !outputKey || placementPending || (expectedKey !== undefined && expectedKey !== outputKey)) return;
-    if (action !== 'inspect') {
+    if (action === 'inspect') {
+      if (preflight.blockingCount > 0) {
+        setWorkerError('Resolve blocking preflight issues before inspecting generated G-code.');
+        return;
+      }
+    } else {
       const authorization = authorizeExport(preflight, action, reviewedWarnings);
       if (!authorization.allowed) {
         setWorkerError(authorization.reason ?? 'Preflight did not authorize this export.');
@@ -1140,7 +1154,7 @@ export function App() {
   return <div className={`app${railCollapsed ? ' compact-rail' : ''}`}>
     <header className="editor-header">
       <a className="brand" href="/"><Cable size={20} /> <span>Image to G-code</span></a>
-      <div className="toolbar"><a className="guide-link" href="#about-converter">Guides</a><ThemeToggle /><ImageInput variant="toolbar" sourceType={documentMode ? 'document' : 'artwork'} onFile={upload} /><span className={`preflight-compact ${image ? preflight.status : ''}`} role="status">{!image ? 'Preflight waiting' : preflight.status === 'passed' ? '✓ Preflight passed' : preflight.status === 'warnings' ? `⚠ ${preflight.warningCount} warning${preflight.warningCount === 1 ? '' : 's'}` : `✕ ${preflight.blockingCount} blocking`}</span><button className="header-export" disabled={!image || placementPending} title={placementPending ? 'Waiting for placement update' : preflight.status === 'blocked' ? 'Review blocking preflight issues' : undefined} onClick={() => openPreflight('download')}><Download size={16} /> {documentMode ? `Download page ${textPage + 1}` : 'Download G-code'}</button></div>
+      <div className="toolbar"><a className="guide-link" href="#about-converter">Guides</a><ThemeToggle /><ImageInput variant="toolbar" sourceType={documentMode ? 'document' : 'artwork'} clearErrorKey={sourceRevision} onFile={upload} /><span className={`preflight-compact ${image ? preflight.status : ''}`} role="status">{!image ? 'Preflight waiting' : preflight.status === 'passed' ? '✓ Preflight passed' : preflight.status === 'warnings' ? `⚠ ${preflight.warningCount} warning${preflight.warningCount === 1 ? '' : 's'}` : `✕ ${preflight.blockingCount} blocking`}</span><button className="header-export" disabled={!image || placementPending} title={placementPending ? 'Waiting for placement update' : preflight.status === 'blocked' ? 'Review blocking preflight issues' : undefined} onClick={() => openPreflight('download')}><Download size={16} /> {documentMode ? `Download page ${textPage + 1}` : 'Download G-code'}</button></div>
     </header>
     <main className="layout">
       <aside className="work-rail" aria-label="Workspace navigation">
@@ -1176,8 +1190,8 @@ export function App() {
           </div>
         </div>
         <div className="job-progress" title={timingTitle || undefined} role="status" aria-live="polite"><div className="progress-copy"><span>{pipeline.label}</span><b>{!progressIsIndeterminate && (pipeline.active || pipeline.value === 1) ? `${Math.round(pipeline.value * 100)}%` : null}</b></div><div className="progress-track"><progress aria-label="Toolpath processing progress" max="1" value={progressIsIndeterminate ? undefined : pipeline.value} /></div>{currentTimings && <small>{currentTimings.movementCount.toLocaleString()} moves · {Math.round(currentTimings.packedMovementBytes / 1024).toLocaleString()} KiB packed · worker {(currentTimings.totalMs / 1000).toFixed(2)} s{currentTimings.previewMs === null ? '' : ` · preview ${(currentTimings.previewMs / 1000).toFixed(2)} s`}</small>}</div>
-        <div className="canvas-wrap" ref={preview}><ImageInput variant="dropzone" sourceType={documentMode ? 'document' : 'artwork'} browseOnClick={!image} onFile={upload}><div className="toolpath-canvases" onClick={image ? (event) => event.stopPropagation() : undefined}>
-          <canvas ref={canvas} width="1100" height="700" role="img" aria-label={!image ? 'Paper and machine work area' : editPlacement && !documentMode ? 'Drawing placement preview. Numeric placement controls are available in Job setup.' : `${previewMode[0].toUpperCase()}${previewMode.slice(1)} preview. Viewport buttons provide keyboard-accessible zoom and fit controls.`} aria-describedby="paper-preview-key" onDoubleClick={image ? fitPreview : undefined} onPointerDown={image ? startPreviewPointer : undefined} onPointerMove={movePreviewPointer} onPointerUp={endPreviewPointer} onPointerCancel={endPreviewPointer} />
+        <div className="canvas-wrap" ref={preview}><ImageInput variant="dropzone" sourceType={documentMode ? 'document' : 'artwork'} clearErrorKey={sourceRevision} browseOnClick={!image} onFile={upload}><div className="toolpath-canvases" onClick={image ? (event) => event.stopPropagation() : undefined}>
+          <canvas ref={canvas} width="1100" height="700" role="img" aria-label={!image ? 'Paper and machine work area' : editPlacement && !documentMode ? 'Drawing placement preview. Numeric placement controls are available in Job setup.' : `${previewMode[0].toUpperCase()}${previewMode.slice(1)} preview. Viewport buttons provide keyboard-accessible zoom and fit controls.`} aria-describedby="paper-preview-key" onDoubleClick={image ? fitPreview : undefined} onPointerDown={image ? startPreviewPointer : undefined} onPointerMove={movePreviewPointer} onPointerUp={endPreviewPointer} onPointerCancel={endPreviewPointer} onLostPointerCapture={endPreviewPointer} />
           <canvas ref={playbackCanvas} className="playback-canvas" width="1100" height="700" aria-hidden="true" />
           {image && <><div className="preview-status"><span>{previewMode}</span><span>{Math.round(zoom * 100)}%</span><span>{settings.outputWidth.toFixed(1)} × {settings.outputHeight.toFixed(1)} {settings.units}</span>{previewMode === 'toolpath' && currentTimings?.previewSegments ? <span>{currentTimings.previewSegments.toLocaleString()} segments</span> : null}</div>
           <div className="preview-hint">{editPlacement && !documentMode ? 'Drag to move · Drag corners to resize · Scroll to zoom' : previewMode === 'toolpath' ? 'Scroll to zoom · Drag to pan · Double-click to fit' : 'Preview only · Scroll to zoom · Drag to pan · Double-click to fit'}</div>
@@ -1227,13 +1241,19 @@ export function App() {
         {reflowIssue && <p className="inline-warning">{reflowIssue}</p>}
         <MachineControls settings={settings} profile={profile} rasterSource={Boolean(sourcePixels)} onSetting={set} onUnits={changeUnits} onProfile={updateProfile} />
         <section className="quality-controls" aria-labelledby="quality-controls-title"><h3 id="quality-controls-title">{documentMode ? 'Preview' : 'Toolpath quality'}</h3>
-          {!documentMode && <label className="detail-control" htmlFor="toolpath-detail"><span>Toolpath Detail <b>{detailLabel(settings.toolpathDetail)}</b></span><output>{detailText(settings.toolpathDetail)}</output><input id="toolpath-detail" aria-describedby="toolpath-detail-help" type="range" min="0.025" max="1" step="0.025" value={settings.toolpathDetail} onChange={(event) => set('toolpathDetail', Number(event.target.value))} /><input aria-label="Toolpath detail in millimetres" type="number" min="0.025" max="2" step="0.025" value={settings.toolpathDetail} onChange={(event) => set('toolpathDetail', Number(event.target.value))} /><small id="toolpath-detail-help">{vectorDocument ? 'Maximum physical curve deviation in millimetres. SVG geometry stays vector-native until this worker-side flattening step.' : 'Controls physical detail. Very fine values can greatly increase processing time and G-code size; machine resolution may be lower.'}</small></label>}
+          {!documentMode && <div className="detail-control">
+            <label htmlFor="toolpath-detail">Toolpath Detail <b>{detailLabel(settings.toolpathDetail)}</b></label>
+            <output>{detailText(settings.toolpathDetail)}</output>
+            <input id="toolpath-detail" aria-describedby="toolpath-detail-help" type="range" min="0.025" max="1" step="0.025" value={Math.min(1, Math.max(0.025, settings.toolpathDetail))} onChange={(event) => set('toolpathDetail', Number(event.target.value))} />
+            <NumberInput aria-label="Toolpath detail in millimetres" min="0.025" max="2" step="0.025" value={settings.toolpathDetail} onValue={(value) => { if (value >= 0.025 && value <= 2) set('toolpathDetail', value); }} />
+            <small id="toolpath-detail-help">{vectorDocument ? 'Maximum physical curve deviation in millimetres. SVG geometry stays vector-native until this worker-side flattening step.' : 'Controls physical detail. Very fine values can greatly increase processing time and G-code size; machine resolution may be lower.'}</small>
+          </div>}
           {currentTimings && <div className="complexity">{vectorDocument && <>{vectorDocument.paths.length.toLocaleString()} vector paths · {currentTimings.sourceSegmentCount.toLocaleString()} SVG segments → {currentTimings.flattenedPointCount.toLocaleString()} points<br /></>}{currentTimings.movementCount.toLocaleString()} movements<br />{Math.round(currentTimings.packedMovementBytes / 1024).toLocaleString()} KiB worker-packed<br />{currentGcode ? `${(currentGcode.characters / 1_000_000).toFixed(2)} MB G-code` : 'G-code generated on demand'}</div>}
-          <label className="preview-quality"><span>Preview Quality</span><small>Canvas only — never changes G-code or statistics.</small><div role="group" aria-label="Preview Quality">{(['low', 'balanced', 'high', 'full'] as PreviewQuality[]).map((quality) => <button key={quality} type="button" className={settings.previewQuality === quality ? 'selected' : ''} aria-pressed={settings.previewQuality === quality} onClick={() => set('previewQuality', quality)}>{quality}</button>)}</div></label>
+          <div className="preview-quality"><span>Preview Quality</span><small>Canvas only — never changes G-code or statistics.</small><div role="group" aria-label="Preview Quality">{(['low', 'balanced', 'high', 'full'] as PreviewQuality[]).map((quality) => <button key={quality} type="button" className={settings.previewQuality === quality ? 'selected' : ''} aria-pressed={settings.previewQuality === quality} onClick={() => set('previewQuality', quality)}>{quality}</button>)}</div></div>
         </section>
         </div>
       </aside>
-      <aside className="code" aria-label="G-code inspector" ref={codePanel} tabIndex={-1}><div className="code-head"><h2>G-code inspector</h2><button disabled={!image || placementPending || gcodeState === 'generating'} title={preflight.status === 'blocked' ? 'Open preflight to review blocking export issues' : 'Review preflight before copying'} onClick={() => openPreflight('copy')}><Copy size={15} /> {gcodeState === 'generating' ? 'Generating…' : 'Copy'}</button></div>{currentGcode ? <><input aria-label="Search G-code" aria-describedby="gcode-search-status" placeholder="Search G-code" value={search} onChange={(event) => setSearch(event.target.value)} /><p className="code-limit" id="gcode-search-status" role="status" aria-live="polite">{gcodeLines?.summary}</p><pre aria-label="G-code search results">{gcodeLines?.lines.map((line, index) => <div key={index} className={search && line.toLowerCase().includes(search.toLowerCase()) ? 'match' : ''}><i>{String((gcodeLines?.start ?? 1) + index).padStart(4, '0')}</i>{line}</div>)}</pre></> : <div className="gcode-empty"><p>{placementPending ? 'Updating placement…' : currentJobResult ? `G-code for ${documentMode ? `page ${textPage + 1}` : 'this job'} is ready to generate on demand.` : image ? 'Toolpath is still processing or requires correction.' : documentMode ? 'Type text or import a document to prepare G-code.' : 'Import an image to prepare G-code.'}</p><button disabled={!currentJobResult || placementPending || gcodeState === 'generating'} onClick={() => requestGcode('inspect')}>{gcodeState === 'generating' ? 'Generating G-code…' : 'Open G-code inspector'}</button></div>}</aside>
+      <aside className="code" aria-label="G-code inspector" ref={codePanel} tabIndex={-1}><div className="code-head"><h2>G-code inspector</h2><button disabled={!image || placementPending || gcodeState === 'generating'} title={preflight.status === 'blocked' ? 'Open preflight to review blocking export issues' : 'Review preflight before copying'} onClick={() => openPreflight('copy')}><Copy size={15} /> {gcodeState === 'generating' ? 'Generating…' : 'Copy'}</button></div>{currentGcode ? <><input aria-label="Search G-code" aria-describedby="gcode-search-status" placeholder="Search G-code" value={search} onChange={(event) => setSearch(event.target.value)} /><p className="code-limit" id="gcode-search-status" role="status" aria-live="polite">{gcodeLines?.summary}</p><pre aria-label="G-code search results">{gcodeLines?.lines.map((line, index) => <div key={index} className={search && line.toLowerCase().includes(search.toLowerCase()) ? 'match' : ''}><i>{String((gcodeLines?.start ?? 1) + index).padStart(4, '0')}</i>{line}</div>)}</pre></> : <div className="gcode-empty"><p>{placementPending ? 'Updating placement…' : preflight.status === 'blocked' && currentJobResult ? 'Resolve blocking preflight issues before inspecting G-code.' : currentJobResult ? `G-code for ${documentMode ? `page ${textPage + 1}` : 'this job'} is ready to generate on demand.` : image ? 'Toolpath is still processing or requires correction.' : documentMode ? 'Type text or import a document to prepare G-code.' : 'Import an image to prepare G-code.'}</p><button disabled={!currentJobResult || placementPending || preflight.status === 'blocked' || gcodeState === 'generating'} onClick={() => requestGcode('inspect')}>{gcodeState === 'generating' ? 'Generating G-code…' : 'Open G-code inspector'}</button></div>}</aside>
       </div>
     </main>
     <section className="playback" aria-labelledby="playback-heading">
@@ -1277,7 +1297,7 @@ export function App() {
     </section>
     {reviewOpen && <PreflightDialog result={preflight} settings={settings} profile={profile} mode={mode} action={reviewAction} generating={gcodeState === 'generating'} gcodeMegabytes={currentGcode ? currentGcode.characters / 1_000_000 : null} closeButtonRef={reviewCloseButton} onClose={closePreflight} onConfirm={() => { const approvedKey = reviewKey; const approvedAction = reviewAction; closePreflight(); requestGcode(approvedAction, approvedKey, true); }} />}
     {gcodeState === 'ready' && <div className="completion-spark" aria-hidden="true"><i /><i /><i /><i /></div>}
-    <section className="job-status" aria-label="Job status and safety">{complexity?.level === 'extreme' && approvedExtremeKey !== complexityKey && <div className="warning complexity-warning" role="alert"><AlertTriangle size={15} />This setting estimates {complexity.movements.toLocaleString()} movements and may use significant memory. Recommended: ≥ {complexity.recommendedDetail.toFixed(2)} mm.<button onClick={() => setApprovedExtremeKey(complexityKey)}>Process anyway</button></div>}{workerError && <div className="warning" role="alert"><AlertTriangle size={15} />{workerError}</div>}{copyNotice && <div className="copy-status" role="status">{copyNotice}</div>}<JobWarnings warnings={currentJobResult?.warnings ?? []} />{currentStats && currentJobResult && <div className="stats" aria-label="Toolpath statistics"><span>{currentStats.movementCount} movements</span><span>{currentStats.working} working / {currentStats.travels} travel moves</span><span>{currentStats.work.toFixed(1)} {settings.units} drawing</span><span>{currentStats.travel.toFixed(1)} {settings.units} travel</span><span>{Math.round(currentStats.travelEfficiency * 100)}% efficient · {currentStats.toolLifts} lifts</span><span title="Approximate. Controller acceleration, dwell, and custom commands may change real runtime.">Estimated time: {formatEstimatedDuration(currentStats.estimate.totalMinutes)}</span><span>X {currentStats.bounds?.minX.toFixed(1)}–{currentStats.bounds?.maxX.toFixed(1)} · Y {currentStats.bounds?.minY.toFixed(1)}–{currentStats.bounds?.maxY.toFixed(1)}</span></div>}<div className="safety"><AlertTriangle aria-hidden="true" size={15} /><span>Always inspect G-code and verify your machine configuration. Previewing does not guarantee safe operation.</span></div></section>
+    <section className="job-status" aria-label="Job status and safety">{complexity?.level === 'extreme' && approvedExtremeKey !== complexityKey && <div className="warning complexity-warning" role="alert"><AlertTriangle size={15} />This setting estimates {complexity.movements.toLocaleString()} movements and may use significant memory. Recommended: ≥ {complexity.recommendedDetail.toFixed(2)} mm.<button onClick={() => setApprovedExtremeKey(complexityKey)}>Process anyway</button></div>}{workerError && <div className="warning" role="alert"><AlertTriangle size={15} />{workerError}</div>}{copyNotice && <div className="copy-status" role="status">{copyNotice}</div>}<JobWarnings warnings={currentJobResult?.warnings ?? []} />{currentStats && currentJobResult && <div className="stats" aria-label="Toolpath statistics"><span>{currentStats.movementCount} movements</span><span>{currentStats.working} working / {currentStats.travels} travel moves</span><span>{currentStats.work.toFixed(1)} {settings.units} drawing</span><span>{currentStats.travel.toFixed(1)} {settings.units} travel</span><span>{Math.round(currentStats.travelEfficiency * 100)}% efficient · {currentStats.toolLifts} lifts</span><span title="Approximate. Controller acceleration, dwell, and custom commands may change real runtime.">Estimated time: {formatEstimatedDuration(currentStats.estimate.totalMinutes)}</span><span>{currentStats.bounds ? `X ${currentStats.bounds.minX.toFixed(1)}–${currentStats.bounds.maxX.toFixed(1)} · Y ${currentStats.bounds.minY.toFixed(1)}–${currentStats.bounds.maxY.toFixed(1)}` : 'No movement bounds'}</span></div>}<div className="safety"><AlertTriangle aria-hidden="true" size={15} /><span>Always inspect G-code and verify your machine configuration. Previewing does not guarantee safe operation.</span></div></section>
   </div>;
 }
 

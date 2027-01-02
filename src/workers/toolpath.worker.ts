@@ -169,7 +169,14 @@ function run(job: RunJobRequest) {
 }
 
 function preparePreview(job: PreviewJobRequest) {
-  if (!completed || completed.id !== job.id) return;
+  if (!completed || completed.id !== job.id) {
+    worker.postMessage({ type: 'error', id: job.id, stage: 'preview', requestId: job.requestId, message: 'No completed toolpath matches this preview request.' } satisfies JobError);
+    return;
+  }
+  if (!['low', 'balanced', 'high', 'full'].includes(job.quality)) {
+    worker.postMessage({ type: 'error', id: job.id, stage: 'preview', requestId: job.requestId, message: 'The requested preview quality is invalid.' } satisfies JobError);
+    return;
+  }
   try {
     const report = reporter(job.id, job.requestId);
     const started = performance.now();
@@ -183,7 +190,10 @@ function preparePreview(job: PreviewJobRequest) {
 }
 
 function serializeGcode(job: SerializeGcodeRequest) {
-  if (!completed || completed.id !== job.id) return;
+  if (!completed || completed.id !== job.id) {
+    worker.postMessage({ type: 'error', id: job.id, stage: 'serialize', requestId: job.requestId, message: 'No completed toolpath matches this G-code request.' } satisfies JobError);
+    return;
+  }
   const report = reporter(job.id, job.requestId);
   try {
     const requestedCnc = job.profile.kind === 'cnc';
@@ -200,13 +210,16 @@ function serializeGcode(job: SerializeGcodeRequest) {
 }
 
 worker.onmessage = (event: MessageEvent<JobRequest>) => {
-  if (event.data.type === 'run') run(event.data);
-  else if (event.data.type === 'prepare-preview') preparePreview(event.data);
-  else if (isSerializeGcodeRequest(event.data)) serializeGcode(event.data);
-  else {
-    const candidate = event.data as { id?: unknown; requestId?: unknown };
-    if (typeof candidate.id === 'number' && typeof candidate.requestId === 'number') {
-      worker.postMessage({ type: 'error', id: candidate.id, requestId: candidate.requestId, stage: 'serialize', message: 'The G-code serialization request was invalid or untrusted.' } satisfies JobError);
-    }
+  const data = event.data as unknown;
+  if (!data || typeof data !== 'object') return;
+  const candidate = data as { type?: unknown; id?: unknown; requestId?: unknown; profile?: unknown };
+  if (candidate.type === 'run') run(data as RunJobRequest);
+  else if (candidate.type === 'prepare-preview') preparePreview(data as PreviewJobRequest);
+  else if (isSerializeGcodeRequest(data)) serializeGcode(data);
+  else if (typeof candidate.id === 'number' && typeof candidate.requestId === 'number') {
+    const message = candidate.type === 'serialize-gcode' && candidate.profile && typeof candidate.profile === 'object'
+      ? (profileErrors(candidate.profile as MachineProfile)[0] ?? 'The G-code serialization request was invalid or untrusted.')
+      : 'The G-code serialization request was invalid or untrusted.';
+    worker.postMessage({ type: 'error', id: candidate.id, requestId: candidate.requestId, stage: 'serialize', message } satisfies JobError);
   }
 };

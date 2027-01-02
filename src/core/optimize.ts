@@ -71,15 +71,16 @@ function localImprove(paths: Path[]): Path[] {
   return next;
 }
 
-function joinCompatible(paths: Path[], tolerance: number, enabled: boolean): { paths: Path[]; joins: number } {
+function joinCompatible(paths: Path[], tolerance: number, enabled: boolean, sameRowOnly: boolean): { paths: Path[]; joins: number } {
   if (!enabled) return { paths, joins: 0 };
   const result: Path[] = [];
   let joins = 0;
   for (const path of paths) {
     const previous = result[result.length - 1];
-    if (previous && previous.kind === 'work' && path.kind === 'work' && !closed(previous, tolerance) && !closed(path, tolerance)
-      && samePoint(previous.points[previous.points.length - 1], path.points[0], tolerance)) {
-      const previousEnd = previous.points[previous.points.length - 1];
+    const previousEnd = previous?.points[previous.points.length - 1];
+    const sameRow = !sameRowOnly || (previousEnd !== undefined && Math.abs(previousEnd.y - path.points[0].y) <= 1e-6);
+    if (previous && previousEnd && previous.kind === 'work' && path.kind === 'work' && !closed(previous, tolerance) && !closed(path, tolerance)
+      && sameRow && samePoint(previousEnd, path.points[0], tolerance)) {
       previous.points = [...previous.points, ...(samePoint(previousEnd, path.points[0]) ? path.points.slice(1) : path.points)];
       joins += 1;
     } else result.push({ ...path, points: path.points.slice() });
@@ -92,20 +93,25 @@ function joinCompatible(paths: Path[], tolerance: number, enabled: boolean): { p
  * tolerances from Toolpath Detail. Contours and grayscale paths are never joined:
  * their closure/intensity semantics take priority over eliminating a lift. Native
  * vector centerlines may be joined only when their open endpoints are physically
- * coincident within the same conservative detail-derived tolerance.
+ * coincident within the same conservative detail-derived tolerance. Raster runs
+ * are only joined along the same horizontal scanline to avoid fusing rows.
  */
-export function optimizeToolpath(toolpath: Toolpath, settings: Pick<Settings, 'outputWidth' | 'outputHeight' | 'toolpathDetail' | 'units'>): OptimizationResult {
+export function optimizeToolpath(
+  toolpath: Toolpath,
+  settings: Pick<Settings, 'outputWidth' | 'outputHeight' | 'toolpathDetail' | 'units'> & Partial<Pick<Settings, 'serpentine'>>,
+): OptimizationResult {
   const work = toolpath.paths.filter((path) => path.kind === 'work' && path.points.length > 1);
   const other = toolpath.paths.filter((path) => path.kind !== 'work' || path.points.length <= 1);
   const beforeTravel = travelDistance(work);
-  const strategy = work.length <= NEAREST_NEIGHBOR_LIMIT ? 'nearest-local' : 'spatial';
+  const preserveRasterOrder = (toolpath.mode === 'raster' || toolpath.mode === 'grayscale') && settings.serpentine === false;
+  const strategy = !preserveRasterOrder && work.length <= NEAREST_NEIGHBOR_LIMIT ? 'nearest-local' : 'spatial';
   // Existing spatial sweep remains the scalable fallback; it has already proven
   // deterministic on 10k-path fixtures.
   const ordered = strategy === 'nearest-local' ? localImprove(nearestOrder(work)) : work;
   const toleranceMm = Math.max(0.01, settings.toolpathDetail * 0.5);
   const mmPerSource = Math.max(toMillimetres(settings.outputWidth, settings.units) / toolpath.width, toMillimetres(settings.outputHeight, settings.units) / toolpath.height);
   const joinTolerance = toleranceMm / mmPerSource;
-  const joined = joinCompatible(ordered, joinTolerance, toolpath.mode === 'raster' || toolpath.mode === 'vector');
+  const joined = joinCompatible(ordered, joinTolerance, toolpath.mode === 'raster' || toolpath.mode === 'vector', toolpath.mode === 'raster');
   const optimized = { ...toolpath, paths: [...joined.paths, ...other] };
   return { toolpath: optimized, beforeTravel, afterTravel: travelDistance(joined.paths), joins: joined.joins, strategy };
 }

@@ -50,28 +50,42 @@ export function decodeImageFile(file: File): Promise<HTMLImageElement> {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error(`Could not read “${file.name}”. Try another image.`));
     reader.onabort = () => reject(new Error('Image loading was cancelled.'));
-    const decode = () => {
+    const decodeSrc = (src: string, revoke?: () => void) => {
+      const image = new Image();
+      const cleanup = () => revoke?.();
+      image.onload = () => { cleanup(); resolve(image); };
+      image.onerror = () => { cleanup(); reject(new Error(`“${file.name}” is not a valid or supported image.`)); };
+      image.src = src;
+    };
+    const decodeDataUrl = () => {
       if (typeof reader.result !== 'string') {
         reject(new Error(`Could not read “${file.name}”. Try another image.`));
         return;
       }
-      const image = new Image();
-      image.onload = () => resolve(image);
-      image.onerror = () => reject(new Error(`“${file.name}” is not a valid or supported image.`));
-      image.src = reader.result;
+      decodeSrc(reader.result);
     };
     reader.onload = () => {
       if (!(reader.result instanceof ArrayBuffer)) {
         reject(new Error(`Could not read “${file.name}”. Try another image.`));
         return;
       }
+      const bytes = new Uint8Array(reader.result);
       try {
-        validateRasterHeader(new Uint8Array(reader.result));
+        validateRasterHeader(bytes);
       } catch (error) {
         reject(error);
         return;
       }
-      reader.onload = decode;
+      if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof URL.revokeObjectURL === 'function') {
+        try {
+          const objectUrl = URL.createObjectURL(new Blob([bytes], { type: file.type || 'application/octet-stream' }));
+          decodeSrc(objectUrl, () => URL.revokeObjectURL(objectUrl));
+          return;
+        } catch {
+          // Fall back to Data URL decoding when the runtime cannot create an object URL from this Blob.
+        }
+      }
+      reader.onload = decodeDataUrl;
       reader.readAsDataURL(file);
     };
     reader.readAsArrayBuffer(file);

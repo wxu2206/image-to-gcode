@@ -154,4 +154,34 @@ describe('G-code generation', () => {
     expect(summary.total).toBe(0);
     expect(summary.diagnostics).toMatchObject({ start: null, end: null, nonFiniteCoordinateCount: 1 });
   });
+
+  it('always emits an initial XY rapid when the first path starts at machine (0, 0)', () => {
+    const originPath: Toolpath = { width: 10, height: 10, mode: 'raster', paths: [{ id: 'a', kind: 'work', points: [{ x: 0, y: 10 }, { x: 10, y: 10 }] }] };
+    const pen = generate(originPath, { ...settings, offsetX: 0, offsetY: 0, outputWidth: 10, outputHeight: 10 }, { ...profiles[3], toolOn: 'DOWN', toolOff: 'UP' });
+    expect(pen.moves[0]).toMatchObject({ command: 'G0', working: false, to: { x: 0, y: 0 } });
+    expect(pen.code).toMatch(/UP[\s\S]*G0 X0 Y0 F\d+[\s\S]*DOWN/);
+    const cnc = generate(originPath, { ...settings, offsetX: 0, offsetY: 0, outputWidth: 10, outputHeight: 10 }, { ...profiles[0], toolOn: '', toolOff: '' });
+    expect(cnc.moves[0]).toMatchObject({ command: 'G0', zOnly: true, to: { z: settings.safeZ } });
+    expect(cnc.moves[1]).toMatchObject({ command: 'G0', working: false, to: { x: 0, y: 0, z: settings.safeZ } });
+  });
+
+  it('ignores hidden CNC pass counts on pen and laser profiles', () => {
+    const result = generate(singlePath([{ x: 0, y: 0 }, { x: 10, y: 10 }]), { ...settings, passes: 3 }, { ...profiles[3], toolOn: 'DOWN', toolOff: 'UP' });
+    expect(result.moves.filter((move) => move.working)).toHaveLength(1);
+  });
+
+  it('accepts valid half-step CNC safeZ and maxDepth values after quantization', () => {
+    const halfStep = { ...settings, precision: 3, safeZ: 5.0005, workZ: -1, maxDepth: -5.0005, passes: 1 };
+    const result = generate(singlePath([{ x: 0, y: 0 }, { x: 10, y: 10 }]), halfStep, { ...profiles[0], toolOn: '', toolOff: '' });
+    const stats = statistics(result.moves, undefined, { machineKind: 'cnc', safeZ: halfStep.safeZ, precision: halfStep.precision });
+    expect(stats.diagnostics.unsafeCncRapidCount).toBe(0);
+    expect(result.code).toContain('G0 Z5.001');
+  });
+
+  it('preserves unidirectional row order and does not fuse adjacent raster rows when serpentine is false', async () => {
+    const { convert } = await import('./conversion');
+    const converted = convert(image(4, 4, new Array(16).fill(0)), { ...settings, serpentine: false, outputWidth: 20, outputHeight: 20, lineSpacing: 0.25, toolpathDetail: 0.5 }, 'raster');
+    expect(converted.paths).toHaveLength(4);
+    expect(converted.paths.every((path) => path.points[0].x < path.points[path.points.length - 1].x)).toBe(true);
+  });
 });

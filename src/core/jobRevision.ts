@@ -15,7 +15,8 @@ export function canonicalJobKey(sourceRevision: number, settings: Settings, prof
     settings.origin, settings.invertX, settings.invertY,
     settings.feed, settings.travel,
     settings.safeZ, settings.workZ, settings.maxDepth,
-    settings.passes, settings.lineSpacing, settings.precision,
+    profile.kind === 'cnc' ? settings.passes : 1,
+    settings.lineSpacing, settings.precision,
     settings.threshold, settings.serpentine, settings.simplify,
     settings.toolpathDetail, settings.noiseCleanup,
     settings.brightness, settings.contrast, settings.invert, settings.filter,
@@ -28,6 +29,7 @@ export function canonicalJobKey(sourceRevision: number, settings: Settings, prof
 export function outputJobKey(canonicalKey: string, profile: MachineProfile): string {
   return JSON.stringify([
     canonicalKey,
+    profile.name,
     profile.postProcessorId,
     profile.kind,
     profile.header,

@@ -89,10 +89,10 @@ describe('Public SEO documents', () => {
       expect(doc.querySelector('main a[href="/workspace/"]')).not.toBeNull();
       expect(doc.querySelector('main')?.textContent).toContain('Never run unreviewed output');
       expect(doc.querySelector('link[rel="stylesheet"][href="/guides.css"]')).not.toBeNull();
-      const internalLinks = [...doc.querySelectorAll('a[href^="/"]')].map((link) => link.getAttribute('href')?.split('#')[0]);
+      const internalLinks = [...doc.querySelectorAll('a[href^="/"]')].map((link) => link.getAttribute('href')?.split('#')[0].split('?')[0]);
       expect(internalLinks).toContain('/');
       for (const other of guideRoutes.filter((candidate) => candidate !== route)) expect(internalLinks).toContain(other);
-      for (const link of internalLinks) expect([...routes, ...examples]).toContain(link);
+      for (const link of internalLinks) expect([...routes, ...examples, '/privacy/', '/terms/', '/license/']).toContain(link);
     }
   });
 });

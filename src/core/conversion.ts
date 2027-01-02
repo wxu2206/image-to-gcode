@@ -128,7 +128,7 @@ export function contour(image: GrayImage, settings: ConversionSettings, onProgre
       if (y === image.height - 1 || image.data[index + image.width] >= settings.threshold) addEdge(vertex(x + 1, y + 1), vertex(x, y + 1));
       if (x === 0 || image.data[index - 1] >= settings.threshold) addEdge(vertex(x, y + 1), vertex(x, y));
     }
-    if (y % 8 === 0) onProgress?.('extract', y, image.height * 2);
+    if (y % 8 === 0) onProgress?.('extract', (y / image.height) * 0.5, 1);
   }
   if (edgeCount > MAX_CONTOUR_EDGES) {
     throw new Error('Contour detail would create too many boundary segments to process safely. Increase Toolpath Detail or use a simpler image.');
@@ -160,7 +160,7 @@ export function contour(image: GrayImage, settings: ConversionSettings, onProgre
       if (next === undefined) break;
       loop.push(next);
       traced += 1;
-      if (traced % 2048 === 0) onProgress?.('extract', image.height + traced, image.height + edgeCount);
+      if (traced % 2048 === 0) onProgress?.('extract', 0.5 + (edgeCount ? traced / edgeCount : 1) * 0.5, 1);
     }
     if (loop.length > 3 && loop[0] === loop[loop.length - 1]) {
       const openLoop = loop.slice(0, -1).map((key) => point(key % stride, Math.floor(key / stride)));
@@ -175,7 +175,7 @@ export function contour(image: GrayImage, settings: ConversionSettings, onProgre
       if (closed.length > 3) paths.push({ id: `c${id++}`, points: closed, kind: 'work' });
     }
   }
-  onProgress?.('extract', image.height + edgeCount, image.height + edgeCount);
+  onProgress?.('extract', 1, 1);
   return optimizeToolpath({ paths: orderPaths(paths, onProgress), width: image.width, height: image.height, mode: 'contour' }, settings).toolpath;
 }
 
